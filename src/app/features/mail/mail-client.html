@@ -337,8 +337,8 @@
           </div>
         } @else if (mailService.selectedMessage(); as detail) {
           <div class="mail-detail-header">
-            <div class="flex items-start justify-between gap-3">
-              <div class="flex items-start gap-2 min-w-0">
+            <div class="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
+              <div class="flex items-start gap-2 min-w-0 flex-1 basis-[220px]">
                 <button
                   type="button"
                   class="mail-icon-btn md:hidden shrink-0"
@@ -347,17 +347,19 @@
                   id="mail-mobile-back-btn">
                   <mat-icon aria-hidden="true">arrow_back</mat-icon>
                 </button>
-                <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white break-words" id="mail-detail-subject">
+                <h2 class="min-w-0 flex-1 text-sm sm:text-base font-bold text-slate-900 dark:text-white break-words" id="mail-detail-subject">
                   {{ detail.subject }}
                 </h2>
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div class="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                 @if (canSendMail()) {
                   <button
                     type="button"
                     class="mail-action-btn"
                     (click)="onReply(detail, false)"
+                    title="Répondre"
+                    aria-label="Répondre à ce message"
                     id="mail-reply-btn">
                     <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4">reply</mat-icon>
                     <span class="hidden sm:inline">Répondre</span>
@@ -366,6 +368,8 @@
                     type="button"
                     class="mail-action-btn"
                     (click)="onReply(detail, true)"
+                    title="Répondre à tous"
+                    aria-label="Répondre à tous"
                     id="mail-reply-all-btn">
                     <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4">reply_all</mat-icon>
                     <span class="hidden xl:inline">Répondre à tous</span>
@@ -374,6 +378,8 @@
                     type="button"
                     class="mail-action-btn"
                     (click)="onForward(detail)"
+                    title="Transférer"
+                    aria-label="Transférer ce message"
                     id="mail-forward-btn">
                     <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4">forward</mat-icon>
                     <span class="hidden xl:inline">Transférer</span>
@@ -384,6 +390,7 @@
                       class="mail-action-btn !border-indigo-200 dark:!border-indigo-800/70 !text-indigo-700 dark:!text-indigo-300 hover:!bg-indigo-50 dark:hover:!bg-indigo-950/40"
                       (click)="onOpenForwardAssign(detail)"
                       title="Transférer à un commercial avec suivi d’ouverture (sans créer de cotation)"
+                      aria-label="Attribuer ce message à un commercial"
                       id="mail-forward-assign-btn">
                       <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4">forward_to_inbox</mat-icon>
                       <span class="hidden xl:inline">Attribuer</span>
@@ -463,6 +470,8 @@
                     class="mail-action-btn"
                     [disabled]="mailService.isMutating()"
                     (click)="onCreateOrOpenQuote(detail)"
+                    [title]="detail.linkedQuoteId ? 'Ouvrir la cotation' : 'Créer une cotation'"
+                    [attr.aria-label]="detail.linkedQuoteId ? 'Ouvrir la cotation liée' : 'Créer une cotation depuis ce message'"
                     id="mail-create-quote-btn">
                     <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4 text-[#0b5ed7] dark:text-[#60a5fa]">
                       {{ detail.linkedQuoteId ? 'open_in_new' : 'request_quote' }}
@@ -488,8 +497,8 @@
                 class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
                 role="alert"
                 id="mail-delete-confirm-banner">
-                <span>Supprimer définitivement ce message de la corbeille ?</span>
-                <div class="flex items-center gap-2">
+                <span class="min-w-0 break-words">Supprimer définitivement ce message de la corbeille ?</span>
+                <div class="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     class="mail-banner-btn"
@@ -510,7 +519,7 @@
 
             @if (actionError(); as actErr) {
               <div
-                class="rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
+                class="rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200 break-words"
                 role="alert"
                 id="mail-action-error">
                 {{ actErr }}
@@ -546,15 +555,15 @@
                 @for (att of detail.attachments; track att.id) {
                   <button
                     type="button"
-                    class="mail-attachment-chip cursor-pointer hover:border-[#0b5ed7] hover:text-[#0b5ed7] dark:hover:text-[#93c5fd] transition disabled:opacity-50"
+                    class="mail-attachment-chip min-w-0 max-w-full cursor-pointer hover:border-[#0b5ed7] hover:text-[#0b5ed7] dark:hover:text-[#93c5fd] transition disabled:opacity-50"
                     [disabled]="downloadingAttachmentId() === att.id"
                     (click)="onDownloadAttachment(detail, att)"
                     [title]="'Télécharger ' + att.filename + ' (' + att.contentType + ')'">
-                    <mat-icon aria-hidden="true" class="!text-[14px] !w-3.5 !h-3.5">
+                    <mat-icon aria-hidden="true" class="!text-[14px] !w-3.5 !h-3.5 shrink-0">
                       {{ downloadingAttachmentId() === att.id ? 'hourglass_top' : 'download' }}
                     </mat-icon>
-                    <span class="truncate max-w-[180px]">{{ att.filename }}</span>
-                    <span class="text-slate-400">({{ formatFileSize(att.sizeBytes) }})</span>
+                    <span class="min-w-0 truncate max-w-[140px] sm:max-w-[180px]">{{ att.filename }}</span>
+                    <span class="text-slate-400 shrink-0">({{ formatFileSize(att.sizeBytes) }})</span>
                   </button>
                 }
               </div>
@@ -562,17 +571,17 @@
 
             @if (detail.hasBlockedRemoteImages && !remoteImagesAllowed()) {
               <div class="mail-remote-images-banner" role="status" id="mail-blocked-images-banner">
-                <div class="flex items-center gap-2 min-w-0">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
                   <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4 text-amber-600 shrink-0">
                     hide_image
                   </mat-icon>
-                  <span class="text-[11px] text-amber-900 dark:text-amber-200">
+                  <span class="text-[11px] text-amber-900 dark:text-amber-200 break-words">
                     {{ detail.blockedRemoteImagesCount }} image{{ detail.blockedRemoteImagesCount > 1 ? 's' : '' }} externe{{ detail.blockedRemoteImagesCount > 1 ? 's' : '' }} bloquée{{ detail.blockedRemoteImagesCount > 1 ? 's' : '' }} pour votre confidentialité.
                   </span>
                 </div>
                 <button
                   type="button"
-                  class="mail-banner-btn"
+                  class="mail-banner-btn shrink-0"
                   (click)="onAllowRemoteImages()"
                   id="mail-allow-remote-images-btn">
                   Afficher les images

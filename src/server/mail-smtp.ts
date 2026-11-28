@@ -6,6 +6,7 @@ import { withMailboxLock } from './mail-sync';
 export const MAX_SMTP_RECIPIENTS = 50;
 export const MAX_SMTP_SUBJECT_LENGTH = 250;
 export const MAX_SMTP_TEXT_BODY_LENGTH = 100_000;
+export const MAX_SMTP_HTML_BODY_LENGTH = 500_000;
 const MAX_REFERENCES_COUNT = 20;
 const MAX_MESSAGE_ID_LENGTH = 255;
 
@@ -19,6 +20,8 @@ export interface ValidatedSendMailPayload {
   bcc: string[];
   subject: string;
   textBody: string;
+  /** Corps HTML optionnel généré exclusivement côté serveur (non accepté par validateSendMailPayload). */
+  htmlBody?: string | null;
   inReplyTo: string | null;
   references: string[];
   totalRecipients: number;
@@ -325,12 +328,18 @@ export async function sendMailViaSmtp(
     ? { name: safeDisplayName, address: ctx.emailAddress }
     : ctx.emailAddress;
 
+  const safeHtmlBody =
+    typeof payload.htmlBody === 'string' && payload.htmlBody.trim().length > 0
+      ? payload.htmlBody.slice(0, MAX_SMTP_HTML_BODY_LENGTH)
+      : null;
+
   const baseMailOptions: SendMailOptions = {
     from: fromField,
     to: payload.to,
     ...(payload.cc.length > 0 ? { cc: payload.cc } : {}),
     subject: payload.subject,
     text: payload.textBody,
+    ...(safeHtmlBody ? { html: safeHtmlBody } : {}),
     ...(payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
     ...(payload.references.length > 0 ? { references: payload.references } : {}),
   };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   InlineCidResource,
+  escapeHtmlText,
   plainTextToSafeHtml,
   sanitizeEmailHtml,
 } from './mail-sanitize';
@@ -103,12 +104,37 @@ describe('mail-sanitize — corpus XSS, tracking pixels & cid inline', () => {
     expect(result.hasBlockedRemoteImages).toBe(false);
   });
 
-  it('échappe le texte brut et convertit les URL http(s) en liens sécurisés', () => {
-    const html = plainTextToSafeHtml('Bonjour <script>alert(1)</script>\nVoir https://transimex-cm.com/offre');
+  it('échappe le texte brut, convertit les retours à la ligne en <br> et sécurise les URL http(s)', () => {
+    const html = plainTextToSafeHtml(
+      'Bonjour <script>alert(1)</script>\nLigne 2\r\nLigne 3\rVoir https://transimex-cm.com/offre'
+    );
 
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;/script&gt;<br>Ligne 2<br>Ligne 3<br>Voir ');
+    expect(html).not.toContain('white-space: pre-wrap');
     expect(html).toContain('href="https://transimex-cm.com/offre"');
+    expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
+    expect(escapeHtmlText(`A & B < "C" > 'D'`)).toBe('A &amp; B &lt; &quot;C&quot; &gt; &#39;D&#39;');
+  });
+
+  it('applique max-width:100% sur table et img (avec height:auto) tout en supprimant le CSS/JS dangereux', () => {
+    const dirty = [
+      '<table width="800" style="width: 800px; position: fixed; background-image: url(https://evil.example/x.png)" onclick="alert(1)">',
+      '<tr><td><img src="https://cdn.example/banner.png" width="1200" height="600" style="position: fixed; z-index: 999;" onerror="alert(1)" alt="Bannière"></td></tr>',
+      '</table>',
+    ].join('');
+
+    const result = sanitizeEmailHtml(dirty, { allowRemoteImages: true });
+
+    expect(result.html).toContain('max-width:100%');
+    expect(result.html).toContain('height:auto');
+    expect(result.html).not.toMatch(/position\s*:/i);
+    expect(result.html).not.toMatch(/z-index/i);
+    expect(result.html).not.toMatch(/background-image/i);
+    expect(result.html).not.toMatch(/url\(/i);
+    expect(result.html).not.toMatch(/onclick/i);
+    expect(result.html).not.toMatch(/onerror/i);
   });
 });

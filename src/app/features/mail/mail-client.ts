@@ -7,6 +7,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import {
@@ -36,6 +37,7 @@ import { MailComposerComponent } from './mail-composer/mail-composer';
 })
 export class MailClientComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly sanitizer = inject(DomSanitizer);
   private readonly quoteService = inject(QuoteService, { optional: true });
   private readonly prospectService = inject(ProspectService, { optional: true });
   public readonly mailService = inject(MailService);
@@ -117,15 +119,52 @@ export class MailClientComponent implements OnInit {
   });
 
   /**
-   * Corps HTML déjà assaini côté serveur (sanitize-html) et passé directement à
-   * <iframe [srcdoc]> sans bypassSecurityTrustHtml (double validation Angular SecurityContext.HTML
-   * + isolation iframe sandbox sans allow-scripts ni allow-same-origin).
+   * Document HTML5 complet généré à partir du HTML déjà assaini côté serveur
+   * (`sanitize-html` avec liste blanche stricte : balises, attributs, schémas d'URL et CSS sûrs).
+   * Exposé en chaîne pure pour les tests unitaires et injecté exclusivement dans
+   * `<iframe id="mail-detail-iframe" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" [srcdoc]>`.
    */
-  public readonly sandboxedEmailHtml = computed<string>(() => {
+  public readonly sandboxedEmailHtmlDocument = computed<string>(() => {
     const detail = this.mailService.selectedMessage();
     if (!detail) return '';
-    return `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; padding: 8px; word-break: break-word;">${detail.sanitizedHtml}</div>`;
+    return [
+      '<!doctype html>',
+      '<html lang="fr">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      '<style>',
+      '*, *::before, *::after { box-sizing: border-box; }',
+      'html, body { margin: 0; padding: 0; max-width: 100%; background: #ffffff; color: #0f172a; }',
+      "body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; padding: 14px; overflow-wrap: anywhere; word-break: break-word; }",
+      'img { max-width: 100% !important; height: auto !important; }',
+      'table { max-width: 100% !important; border-collapse: collapse; }',
+      'pre, code { white-space: pre-wrap; word-break: break-word; max-width: 100%; }',
+      'blockquote { margin: 0.75rem 0; padding-left: 0.875rem; border-left: 3px solid #cbd5e1; color: #475569; }',
+      'hr { border: 0; border-top: 1px solid #e2e8f0; margin: 14px 0; }',
+      'a { color: #0b5ed7; word-break: break-word; }',
+      '.mail-body-root { max-width: 100%; overflow-x: auto; }',
+      '</style>',
+      '</head>',
+      `<body><div class="mail-body-root">${detail.sanitizedHtml}</div></body>`,
+      '</html>',
+    ].join('\n');
   });
+
+  /**
+   * Justification S5 (`bypassSecurityTrustHtml`) :
+   * Utilisé EXCLUSIVEMENT pour le `[srcdoc]` de l'iframe `#mail-detail-iframe` afin de préserver
+   * les styles sûrs (`<style>` responsive et `style="..."` filtrés côté serveur) sans que
+   * `SecurityContext.HTML` d'Angular ne supprime la mise en page des emails Outlook/Gmail.
+   * Double barrière de sécurité indépendante :
+   * 1) Assainissement serveur strict via `sanitize-html` (`src/server/mail-sanitize.ts`, aucun `<script>`,
+   *    `<iframe>`, `<svg>`, `on*`, `javascript:`, ni pixels distants sans consentement).
+   * 2) Isolation navigateur `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer">`
+   *    (origine opaque, SANS `allow-scripts`, SANS `allow-same-origin`, SANS `allow-forms`).
+   */
+  public readonly sandboxedEmailHtml = computed<SafeHtml>(() =>
+    this.sanitizer.bypassSecurityTrustHtml(this.sandboxedEmailHtmlDocument())
+  );
 
   public ngOnInit(): void {
     void this.initializeMailbox();

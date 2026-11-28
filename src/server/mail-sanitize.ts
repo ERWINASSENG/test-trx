@@ -182,7 +182,7 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-function escapeHtmlText(text: string): string {
+export function escapeHtmlText(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -199,7 +199,17 @@ export function plainTextToSafeHtml(rawText: string): string {
     (match) =>
       `<a href="${match}" target="_blank" rel="noopener noreferrer nofollow">${match}</a>`
   );
-  return `<div style="white-space: pre-wrap; word-break: break-word;">${withLinks}</div>`;
+  const withBreaks = withLinks.replace(/\r\n|\r|\n/g, '<br>');
+  return `<div style="word-break: break-word; overflow-wrap: anywhere;">${withBreaks}</div>`;
+}
+
+function appendResponsiveInlineStyle(
+  existingStyle: string | undefined,
+  declarations: string
+): string {
+  const cleaned =
+    typeof existingStyle === 'string' ? existingStyle.trim().replace(/;+$/, '') : '';
+  return cleaned ? `${cleaned}; ${declarations}` : declarations;
 }
 
 export function sanitizeEmailHtml(
@@ -249,8 +259,17 @@ export function sanitizeEmailHtml(
         }
         return { tagName, attribs: nextAttribs };
       },
+      table: (tagName, attribs) => ({
+        tagName,
+        attribs: {
+          ...attribs,
+          style: appendResponsiveInlineStyle(attribs['style'], 'max-width: 100%;'),
+        },
+      }),
       img: (tagName, attribs) => {
-        const nextAttribs: sanitizeHtml.Attributes = {};
+        const nextAttribs: sanitizeHtml.Attributes = {
+          style: appendResponsiveInlineStyle(attribs['style'], 'max-width: 100%; height: auto;'),
+        };
         if (typeof attribs['alt'] === 'string') {
           nextAttribs['alt'] = attribs['alt'].slice(0, 200);
         }

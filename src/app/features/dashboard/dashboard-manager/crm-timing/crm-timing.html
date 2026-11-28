@@ -5,9 +5,6 @@
   <!-- ======================================================================= -->
   <div class="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-4">
     <div class="flex items-center gap-2">
-      <h2 class="text-base font-semibold text-slate-900 dark:text-white tracking-tight">
-        CRM • Délais & Performance des Cotations
-      </h2>
       @if (isLoading()) {
         <span class="inline-flex items-center gap-1.5 text-xs text-slate-400">
           <svg class="animate-spin h-3.5 w-3.5 text-slate-500" fill="none" viewBox="0 0 24 24">
@@ -353,12 +350,6 @@
           <span class="text-xs font-medium text-slate-700 dark:text-slate-300">
             Cotations et délais de traitement
           </span>
-          @if (isRealtimeActive()) {
-            <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Temps réel
-            </span>
-          }
           <button
             type="button"
             id="crm-filter-unopened"
@@ -503,9 +494,6 @@
           <span class="text-xs font-medium text-slate-700 dark:text-slate-300">
             Suivi des mails clients transférés aux commerciaux
           </span>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400">
-            Zéro cotation créée automatiquement : suit l’ouverture réelle du mail et la création éventuelle d’une cotation.
-          </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2 text-[11px]">

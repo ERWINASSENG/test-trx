@@ -171,8 +171,8 @@ describe('MailClientComponent', () => {
       sizeBytes: 1200,
       inReplyTo: null,
       references: [],
-      textBody: 'Bonjour, merci pour votre offre.',
-      sanitizedHtml: '<p>Bonjour, merci pour votre offre.</p>',
+      textBody: 'Bonjour,\nmerci pour votre offre.',
+      sanitizedHtml: '<p style="color:#1e293b">Bonjour,<br>merci pour votre offre.</p>',
       hasBlockedRemoteImages: true,
       blockedRemoteImagesCount: 2,
       attachments: [],
@@ -186,6 +186,9 @@ describe('MailClientComponent', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
+    const headerTopRow = el.querySelector('.mail-detail-header > div');
+    expect(headerTopRow?.className).toContain('flex-wrap');
+
     const iframe = el.querySelector('#mail-detail-iframe') as HTMLIFrameElement | null;
     expect(iframe).not.toBeNull();
 
@@ -193,6 +196,20 @@ describe('MailClientComponent', () => {
     expect(sandboxAttr).not.toContain('allow-scripts');
     expect(sandboxAttr).not.toContain('allow-same-origin');
     expect(sandboxAttr).not.toContain('allow-forms');
+    expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
+
+    const wrappedHtml = fixture.componentInstance.sandboxedEmailHtmlDocument();
+    expect(wrappedHtml).toContain('<!doctype html>');
+    expect(wrappedHtml).toContain('box-sizing: border-box');
+    expect(wrappedHtml).toContain('max-width: 100%');
+    expect(wrappedHtml).toContain('overflow-x: auto');
+    expect(wrappedHtml).toContain('overflow-wrap: anywhere');
+    expect(wrappedHtml).toContain('<p style="color:#1e293b">Bonjour,<br>merci pour votre offre.</p>');
+
+    const renderedSrcdoc = iframe?.srcdoc ?? '';
+    expect(renderedSrcdoc).toContain('<style>');
+    expect(renderedSrcdoc).toContain('style="color:#1e293b"');
+    expect(renderedSrcdoc).toContain('<br>');
 
     const allowImagesBtn = el.querySelector('#mail-allow-remote-images-btn') as HTMLButtonElement | null;
     expect(allowImagesBtn).not.toBeNull();

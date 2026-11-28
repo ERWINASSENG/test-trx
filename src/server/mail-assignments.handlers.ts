@@ -14,7 +14,9 @@ import {
   resolveActorMailboxContext,
   setPrivateNoStoreHeaders,
 } from './mail-read.handlers';
+import { escapeHtmlText, plainTextToSafeHtml } from './mail-sanitize';
 import {
+  MAX_SMTP_HTML_BODY_LENGTH,
   MAX_SMTP_SUBJECT_LENGTH,
   MAX_SMTP_TEXT_BODY_LENGTH,
   sendMailViaSmtp,
@@ -175,6 +177,53 @@ export function buildForwardedAssignTextBody(params: {
   );
 
   return lines.join('\n').slice(0, MAX_SMTP_TEXT_BODY_LENGTH);
+}
+
+export function buildForwardedAssignHtmlBody(params: {
+  note: string | null;
+  clientEmail: string;
+  clientName: string | null;
+  originalDate: string | null;
+  originalSubject: string;
+  originalSanitizedHtml: string;
+  originalTextBody: string;
+}): string {
+  const clientHeader = params.clientName
+    ? `${params.clientName} <${params.clientEmail}>`
+    : params.clientEmail;
+  const safeNoteHtml = params.note
+    ? `<div style="margin: 0 0 14px 0; padding: 10px 12px; border-left: 3px solid #4f46e5; background: #eef2ff; color: #1e1b4b; font-size: 13px; line-height: 1.5;">${escapeHtmlText(params.note).replace(/\r\n|\r|\n/g, '<br>')}</div>`
+    : '';
+  const safeMetaHtml = [
+    '<div style="margin: 0 0 16px 0; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 12px; line-height: 1.5; color: #334155;">',
+    '<div style="font-weight: 700; color: #0f172a; margin-bottom: 4px;">Demande client transférée (suivi commercial)</div>',
+    `<div><strong>Client :</strong> ${escapeHtmlText(clientHeader)}</div>`,
+    `<div><strong>Date :</strong> ${escapeHtmlText(params.originalDate ? formatDateTimeFr(params.originalDate) : '—')}</div>`,
+    `<div><strong>Objet :</strong> ${escapeHtmlText(params.originalSubject)}</div>`,
+    '</div>',
+  ].join('');
+
+  const wrap = (bodyHtml: string): string =>
+    `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a;">${safeNoteHtml}${safeMetaHtml}<div>${bodyHtml}</div></div>`;
+
+  const originalBodyHtml = params.originalSanitizedHtml.trim()
+    ? params.originalSanitizedHtml
+    : plainTextToSafeHtml(params.originalTextBody || '(Message sans contenu texte)');
+
+  const fullHtml = wrap(originalBodyHtml);
+  if (fullHtml.length <= MAX_SMTP_HTML_BODY_LENGTH) {
+    return fullHtml;
+  }
+
+  const fallbackTextLimit = Math.max(
+    0,
+    MAX_SMTP_HTML_BODY_LENGTH - safeNoteHtml.length - safeMetaHtml.length - 500
+  );
+  return wrap(
+    plainTextToSafeHtml(
+      (params.originalTextBody || '(Message sans contenu texte)').slice(0, fallbackTextLimit)
+    )
+  );
 }
 
 /**
@@ -597,6 +646,15 @@ export const forwardAssignMailHandler = async (
     originalSubject: rawSubject,
     originalTextBody: detail.textBody || '',
   });
+  const htmlBody = buildForwardedAssignHtmlBody({
+    note: validated.data.note,
+    clientEmail,
+    clientName,
+    originalDate: detail.date,
+    originalSubject: rawSubject,
+    originalSanitizedHtml: detail.sanitizedHtml || '',
+    originalTextBody: detail.textBody || '',
+  });
 
   // 4. Envoi SMTP depuis la boîte du manager (From forcé + anti-CRLF + IMAP APPEND Sent)
   let password: string;
@@ -635,6 +693,7 @@ export const forwardAssignMailHandler = async (
         bcc: [],
         subject: fwdSubject,
         textBody,
+        htmlBody,
         inReplyTo: null,
         references: [],
         totalRecipients: 1,
