@@ -2,10 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildForwardedAssignTextBody,
+  findExistingClientByEmail,
   isInternalCompanyEmail,
   markMailAssignmentOpenedByMessageId,
   validateForwardAssignPayload,
 } from './mail-assignments.handlers';
+import { alertManagersOnMissingContacts } from './mail-sync';
 
 const VALID_COMMERCIAL_ID = '11111111-2222-4333-8444-555555555555';
 
@@ -119,5 +121,99 @@ describe('mail-assignments.handlers', () => {
 
     expect(await isInternalCompanyEmail(mockClient, 'Manager@Transimex-cm.com')).toBe(true);
     expect(await isInternalCompanyEmail(mockClient, 'client@externe.com')).toBe(false);
+  });
+
+  it('rattache strictement par email exact (prospect_contacts / prospects) sans jamais créer de contact', async () => {
+    const contactLimit = vi.fn().mockResolvedValue({
+      data: [{ id: 'contact-1', prospect_id: 'prospect-1', email: 'Alice@Client.CM' }],
+      error: null,
+    });
+    const contactOrder = vi.fn().mockReturnValue({ limit: contactLimit });
+    const contactIlike = vi.fn().mockReturnValue({ order: contactOrder });
+    const contactSelect = vi.fn().mockReturnValue({ ilike: contactIlike });
+
+    const prospectLimit = vi.fn().mockResolvedValue({
+      data: [{ id: 'prospect-2', email: 'achats@societe.cm' }],
+      error: null,
+    });
+    const prospectOrder = vi.fn().mockReturnValue({ limit: prospectLimit });
+    const prospectIlike = vi.fn().mockReturnValue({ order: prospectOrder });
+    const prospectSelect = vi.fn().mockReturnValue({ ilike: prospectIlike });
+
+    const from = vi.fn((table: string) =>
+      table === 'prospect_contacts' ? { select: contactSelect } : { select: prospectSelect }
+    );
+    const mockClient = { from } as unknown as SupabaseClient;
+
+    // 1. Correspondance exacte sur prospect_contacts
+    expect(await findExistingClientByEmail(mockClient, 'alice@client.cm')).toEqual({
+      prospectId: 'prospect-1',
+      contactId: 'contact-1',
+    });
+
+    // 2. Correspondance exacte sur prospects (quand non trouvé dans prospect_contacts)
+    expect(await findExistingClientByEmail(mockClient, 'ACHATS@SOCIETE.CM')).toEqual({
+      prospectId: 'prospect-2',
+      contactId: null,
+    });
+
+    // 3. Inconnu -> null (zéro création)
+    expect(await findExistingClientByEmail(mockClient, 'inconnu@autre.cm')).toBeNull();
+  });
+
+  it('alerte le manager par notification dédupliquée si un mail ouvert depuis >2h n’a toujours pas de contact créé', async () => {
+    const assignLimit = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: 'assign-99',
+          manager_user_id: 'mgr-1',
+          assigned_to: VALID_COMMERCIAL_ID,
+          client_email: 'nouveau@client.cm',
+          client_name: 'Nouveau Client',
+          subject: 'Demande urgente Douala',
+          opened_at: '2026-11-28T08:00:00.000Z',
+        },
+      ],
+      error: null,
+    });
+    const assignOrder = vi.fn().mockReturnValue({ limit: assignLimit });
+    const assignIs = vi.fn().mockReturnValue({ order: assignOrder });
+    const assignLte = vi.fn().mockReturnValue({ is: assignIs });
+    const assignNot = vi.fn().mockReturnValue({ lte: assignLte });
+    const assignSelect = vi.fn().mockReturnValue({ not: assignNot });
+
+    const profilesIn = vi.fn().mockResolvedValue({
+      data: [{ id: VALID_COMMERCIAL_ID, first_name: 'Jean', last_name: 'Dupont', email: 'jean@trx.cm' }],
+      error: null,
+    });
+    const profilesSelect = vi.fn().mockReturnValue({ in: profilesIn });
+
+    const emptyLimit = vi.fn().mockResolvedValue({ data: [], error: null });
+    const emptyIlike = vi.fn().mockReturnValue({ limit: emptyLimit });
+    const emptySelect = vi.fn().mockReturnValue({ ilike: emptyIlike });
+
+    const notifUpsert = vi.fn().mockResolvedValue({ error: null });
+
+    const from = vi.fn((table: string) => {
+      if (table === 'mail_assignments') return { select: assignSelect };
+      if (table === 'profiles') return { select: profilesSelect };
+      if (table === 'prospects' || table === 'prospect_contacts') return { select: emptySelect };
+      if (table === 'app_notifications') return { upsert: notifUpsert };
+      return { select: emptySelect };
+    });
+    const mockClient = { from } as unknown as SupabaseClient;
+
+    const alerted = await alertManagersOnMissingContacts(mockClient);
+    expect(alerted).toBe(1);
+    expect(notifUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipient_id: 'mgr-1',
+        actor_id: VALID_COMMERCIAL_ID,
+        notification_type: 'reminder',
+        dedupe_key: 'mail-assignment-missing-contact:assign-99',
+        href: '/dashboard/crm',
+      }),
+      { onConflict: 'recipient_id,dedupe_key', ignoreDuplicates: true }
+    );
   });
 });

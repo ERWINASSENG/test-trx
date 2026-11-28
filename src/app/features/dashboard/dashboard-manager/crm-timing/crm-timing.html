@@ -515,6 +515,11 @@
           <span class="inline-flex items-center gap-1 rounded-full bg-sky-50 dark:bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-800 dark:text-sky-300">
             Ouverts : {{ forwardedSummary().openedCount }}
           </span>
+          @if ((forwardedSummary().missingContactCount || 0) > 0) {
+            <span class="inline-flex items-center gap-1 rounded-full bg-rose-50 dark:bg-rose-950/50 px-2.5 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
+              Contacts non créés : {{ forwardedSummary().missingContactCount }}
+            </span>
+          }
           <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 font-medium text-emerald-800 dark:text-emerald-300">
             Cotations créées : {{ forwardedSummary().quoteCreatedCount }}
           </span>
@@ -535,13 +540,14 @@
               <th class="py-3 px-4">Commercial</th>
               <th class="py-3 px-4">1. Transféré</th>
               <th class="py-3 px-4">2. Mail ouvert</th>
-              <th class="py-3 px-4">3. Cotation créée</th>
+              <th class="py-3 px-4">3. Contact CRM</th>
+              <th class="py-3 px-4">4. Cotation créée</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
             @if (isForwardedLoading()) {
               <tr>
-                <td colspan="5" class="py-8 text-center text-slate-400">
+                <td colspan="6" class="py-8 text-center text-slate-400">
                   Chargement des mails transférés...
                 </td>
               </tr>
@@ -608,7 +614,32 @@
                     }
                   </td>
 
-                  <!-- Jalon 3 : Cotation créée -->
+                  <!-- Jalon 3 : Contact CRM (créé explicitement par le commercial ou existant par email exact) -->
+                  <td
+                    class="py-3 px-4 align-top"
+                    data-forward-step="contact"
+                    [attr.data-forward-state]="item.contactExists !== false ? 'done' : 'pending'">
+                    @if (item.contactExists !== false) {
+                      <div class="inline-flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0" aria-hidden="true"></span>
+                        <span class="text-[11px] font-medium text-slate-900 dark:text-white">Contact rattaché</span>
+                      </div>
+                    } @else {
+                      <div class="inline-flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full border-2 border-amber-400 dark:border-amber-500 bg-white dark:bg-slate-900 shrink-0" aria-hidden="true"></span>
+                        <span class="text-[11px] text-amber-800 dark:text-amber-300 italic">Contact non créé</span>
+                      </div>
+                      @if (item.isMissingContactAlert) {
+                        <div class="mt-1 pl-4">
+                          <span class="inline-flex items-center rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                            Alerte : non créé (&gt; 2h)
+                          </span>
+                        </div>
+                      }
+                    }
+                  </td>
+
+                  <!-- Jalon 4 : Cotation créée -->
                   <td
                     class="py-3 px-4 align-top"
                     data-forward-step="quote"
@@ -633,7 +664,7 @@
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="5" class="py-12 text-center">
+                  <td colspan="6" class="py-12 text-center">
                     <div class="text-sm font-medium text-slate-600 dark:text-slate-300">
                       Aucun mail transféré avec suivi sur cette période
                     </div>

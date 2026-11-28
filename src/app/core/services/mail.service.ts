@@ -25,6 +25,8 @@ export interface MailReadApiResult<T> {
   data?: T;
   code?: MailErrorCode;
   error?: string;
+  clientEmail?: string | null;
+  clientName?: string | null;
 }
 
 const KNOWN_ERROR_CODES = new Set<MailErrorCode>([
@@ -40,6 +42,8 @@ const KNOWN_ERROR_CODES = new Set<MailErrorCode>([
   'MAIL_SMTP_SEND_FAILED',
   'MAIL_ATTACHMENT_TOO_LARGE',
   'MAIL_ATTACHMENT_NOT_FOUND',
+  'MAIL_CONTACT_NOT_FOUND',
+  'MAIL_INTERNAL_SENDER_GUARD',
   'UNKNOWN',
 ]);
 
@@ -579,6 +583,10 @@ export class MailService {
       }
 
       if (!response.ok) {
+        const record =
+          typeof payload === 'object' && payload !== null
+            ? (payload as Record<string, unknown>)
+            : null;
         return {
           success: false,
           code: this.extractErrorCode(payload),
@@ -586,6 +594,12 @@ export class MailService {
             payload,
             `Impossible de contacter le service de messagerie (erreur HTTP ${response.status}).`
           ),
+          ...(typeof record?.['clientEmail'] === 'string'
+            ? { clientEmail: record['clientEmail'] }
+            : {}),
+          ...(typeof record?.['clientName'] === 'string'
+            ? { clientName: record['clientName'] }
+            : {}),
         };
       }
 

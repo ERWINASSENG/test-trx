@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ImapFlow } from 'imapflow';
+import { createAppNotification } from './app-notifications';
 import { getSupabaseAdmin } from './auth';
 import {
   decryptMailSecret,
@@ -578,6 +579,111 @@ export async function syncMailInboxAccount(
   });
 }
 
+const MISSING_CONTACT_ALERT_DELAY_MS = 120 * 60 * 1000; // 2h après ouverture du mail
+
+async function clientEmailExistsInCrm(
+  adminClient: SupabaseClient,
+  clientEmail: string
+): Promise<boolean> {
+  const normalized = clientEmail.trim().toLowerCase();
+  if (!normalized) return false;
+  const safePattern = normalized.replace(/[%_]/g, '');
+
+  const [contactsRes, prospectsRes] = await Promise.all([
+    adminClient
+      .from('prospect_contacts')
+      .select('email')
+      .ilike('email', safePattern)
+      .limit(10),
+    adminClient
+      .from('prospects')
+      .select('email')
+      .ilike('email', safePattern)
+      .limit(10),
+  ]);
+
+  if (
+    (contactsRes.data || []).some(
+      (row) => String(row.email || '').trim().toLowerCase() === normalized
+    )
+  ) {
+    return true;
+  }
+
+  return (prospectsRes.data || []).some(
+    (row) => String(row.email || '').trim().toLowerCase() === normalized
+  );
+}
+
+/**
+ * Alerte le manager (notification in-app unique par transfert) si un mail transféré
+ * a été ouvert depuis >= 2h par le commercial sans que le contact client soit créé.
+ */
+export async function alertManagersOnMissingContacts(
+  adminClient: SupabaseClient
+): Promise<number> {
+  const cutoffIso = new Date(Date.now() - MISSING_CONTACT_ALERT_DELAY_MS).toISOString();
+  const { data: candidates } = await adminClient
+    .from('mail_assignments')
+    .select('id, manager_user_id, assigned_to, client_email, client_name, subject, opened_at')
+    .not('opened_at', 'is', null)
+    .lte('opened_at', cutoffIso)
+    .is('quote_id', null)
+    .order('opened_at', { ascending: true })
+    .limit(50);
+
+  const rows = candidates || [];
+  if (rows.length === 0) return 0;
+
+  const repIds = [...new Set(rows.map((r) => String(r.assigned_to)).filter(Boolean))];
+  const { data: repProfiles } = repIds.length
+    ? await adminClient.from('profiles').select('id, first_name, last_name, email').in('id', repIds)
+    : { data: [] };
+  const repNameMap = new Map(
+    (repProfiles || []).map((p) => [
+      String(p.id),
+      `${String(p.first_name || '')} ${String(p.last_name || '')}`.trim() ||
+        String(p.email || 'Le commercial'),
+    ])
+  );
+
+  const emailExistsCache = new Map<string, boolean>();
+  let alertedCount = 0;
+
+  for (const row of rows) {
+    const email = String(row.client_email || '').trim().toLowerCase();
+    if (!email) continue;
+
+    let exists = emailExistsCache.get(email);
+    if (exists === undefined) {
+      exists = await clientEmailExistsInCrm(adminClient, email);
+      emailExistsCache.set(email, exists);
+    }
+
+    if (!exists) {
+      const assignmentId = String(row.id);
+      const repName = repNameMap.get(String(row.assigned_to)) || 'Le commercial';
+      const clientLabel = row.client_name ? `${String(row.client_name)} (${email})` : email;
+      const subjectPreview = String(row.subject || '').slice(0, 90);
+
+      const sent = await createAppNotification(adminClient, {
+        recipientId: String(row.manager_user_id),
+        actorId: String(row.assigned_to),
+        notificationType: 'reminder',
+        title: 'Contact non créé par le commercial',
+        message: `${repName} a ouvert le mail de ${clientLabel} (${subjectPreview}) depuis plus de 2h sans créer la fiche contact.`,
+        href: '/dashboard/crm',
+        sourceType: 'quote',
+        sourceId: assignmentId,
+        dedupeKey: `mail-assignment-missing-contact:${assignmentId}`,
+      });
+      if (sent) alertedCount++;
+    }
+  }
+
+  return alertedCount;
+}
+
 export async function syncAllActiveMailAccounts(): Promise<void> {
   if (isGlobalSweepRunning || !isMailEncryptionConfigured()) return;
   const adminClient = getSupabaseAdmin();
@@ -600,6 +706,12 @@ export async function syncAllActiveMailAccounts(): Promise<void> {
       } catch {
         // L'erreur générique est déjà enregistrée sur mail_inbox_accounts.last_error
       }
+    }
+
+    try {
+      await alertManagersOnMissingContacts(adminClient);
+    } catch {
+      // Ne bloque pas la boucle de synchronisation principale
     }
   } finally {
     isGlobalSweepRunning = false;

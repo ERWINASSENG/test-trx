@@ -23,6 +23,7 @@ import {
 import { QuoteAssignee } from '../../core/models/quote.model';
 import { AccessControlService } from '../../core/services/access-control.service';
 import { MailService } from '../../core/services/mail.service';
+import { ProspectService } from '../../core/services/prospect.service';
 import { QuoteService } from '../../core/services/quote.service';
 import { MailComposerComponent } from './mail-composer/mail-composer';
 
@@ -36,6 +37,7 @@ import { MailComposerComponent } from './mail-composer/mail-composer';
 export class MailClientComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly quoteService = inject(QuoteService, { optional: true });
+  private readonly prospectService = inject(ProspectService, { optional: true });
   public readonly mailService = inject(MailService);
   public readonly accessControl = inject(AccessControlService);
 
@@ -59,6 +61,15 @@ export class MailClientComponent implements OnInit {
   public readonly forwardAssignError = signal<string | null>(null);
   public readonly isLoadingAssignees = signal<boolean>(false);
 
+  // Modale de décision explicite « Contact introuvable — Créer le contact ? »
+  public readonly missingContactTarget = signal<MailDetailDto | null>(null);
+  public readonly missingContactEmail = signal<string>('');
+  public readonly missingContactCompany = signal<string>('');
+  public readonly missingContactName = signal<string>('');
+  public readonly missingContactPhone = signal<string>('');
+  public readonly missingContactError = signal<string | null>(null);
+  public readonly isCreatingMissingContact = signal<boolean>(false);
+
   public readonly canReadMail = computed(() =>
     this.accessControl.hasPermission('mail.read')
   );
@@ -70,6 +81,9 @@ export class MailClientComponent implements OnInit {
   );
   public readonly canCreateQuote = computed(() =>
     this.accessControl.hasPermission('quotes.create')
+  );
+  public readonly canCreateProspect = computed(() =>
+    this.accessControl.hasPermission('prospects.create')
   );
   public readonly canForwardAssign = computed(
     () => this.canSendMail() && this.accessControl.hasPermission('quotes.assign')
@@ -311,6 +325,17 @@ export class MailClientComponent implements OnInit {
     if (this.mailService.isMutating()) return;
     const res = await this.mailService.createQuoteFromMessage(detail.ref);
     if (!res.success || !res.data?.quoteId) {
+      if (res.code === 'MAIL_CONTACT_NOT_FOUND') {
+        const email = (res.clientEmail || detail.from?.address || '').trim();
+        const name = (res.clientName || (detail.from?.name !== email ? detail.from?.name : '') || '').trim();
+        this.missingContactEmail.set(email);
+        this.missingContactCompany.set(name);
+        this.missingContactName.set(name);
+        this.missingContactPhone.set('');
+        this.missingContactError.set(null);
+        this.missingContactTarget.set(detail);
+        return;
+      }
       this.actionError.set(res.error || 'Impossible de créer la cotation depuis cet email.');
       return;
     }
@@ -318,6 +343,79 @@ export class MailClientComponent implements OnInit {
     await this.router.navigate(['/quotes'], {
       queryParams: { quoteId: res.data.quoteId },
     });
+  }
+
+  public onCloseMissingContactModal(): void {
+    this.missingContactError.set(null);
+    this.missingContactTarget.set(null);
+  }
+
+  public onMissingContactCompanyChange(event: Event): void {
+    this.missingContactCompany.set((event.target as HTMLInputElement).value);
+  }
+
+  public onMissingContactNameChange(event: Event): void {
+    this.missingContactName.set((event.target as HTMLInputElement).value);
+  }
+
+  public onMissingContactPhoneChange(event: Event): void {
+    this.missingContactPhone.set((event.target as HTMLInputElement).value);
+  }
+
+  public async onConfirmCreateMissingContact(event: Event): Promise<void> {
+    event.preventDefault();
+    const detail = this.missingContactTarget();
+    if (!detail || !this.canCreateProspect() || !this.prospectService) return;
+
+    const companyName = this.missingContactCompany().trim();
+    const contactName = this.missingContactName().trim();
+    const email = this.missingContactEmail().trim().toLowerCase();
+    const phone = this.missingContactPhone().trim();
+
+    if (companyName.length < 2) {
+      this.missingContactError.set('Renseignez le nom du client / de la société (2 caractères minimum).');
+      return;
+    }
+    if (!email) {
+      this.missingContactError.set('Adresse email client introuvable.');
+      return;
+    }
+
+    this.isCreatingMissingContact.set(true);
+    this.missingContactError.set(null);
+    try {
+      const created = await this.prospectService.createProspect({
+        name: companyName,
+        companyName,
+        contactName: contactName || null,
+        email,
+        phone: phone || null,
+        source: 'email',
+      });
+
+      if (!created.success || !created.data?.id) {
+        this.missingContactError.set(created.error || 'Impossible de créer ce contact.');
+        return;
+      }
+
+      this.missingContactTarget.set(null);
+      this.sendFeedback.set(`Contact « ${companyName} » créé avec succès.`);
+
+      if (this.canCreateQuote()) {
+        const quoteRes = await this.mailService.createQuoteFromMessage(detail.ref);
+        if (quoteRes.success && quoteRes.data?.quoteId) {
+          await this.router.navigate(['/quotes'], {
+            queryParams: { quoteId: quoteRes.data.quoteId },
+          });
+          return;
+        }
+        this.actionError.set(
+          quoteRes.error || 'Le contact a été créé, mais la cotation n’a pas pu être initialisée.'
+        );
+      }
+    } finally {
+      this.isCreatingMissingContact.set(false);
+    }
   }
 
   public async onAllowRemoteImages(): Promise<void> {

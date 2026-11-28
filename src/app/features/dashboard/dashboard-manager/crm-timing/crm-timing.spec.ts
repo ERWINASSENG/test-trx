@@ -101,6 +101,7 @@ const MOCK_FORWARDED_ASSIGNMENTS: MailAssignmentListResponseDto = {
     unopenedCount: 1,
     openedCount: 0,
     quoteCreatedCount: 1,
+    missingContactCount: 1,
   },
   assignments: [
     {
@@ -126,6 +127,8 @@ const MOCK_FORWARDED_ASSIGNMENTS: MailAssignmentListResponseDto = {
       quoteCreatedAtFormatted: 'Aucune cotation créée',
       isUnopened: true,
       isUnopenedAlert: true,
+      contactExists: false,
+      isMissingContactAlert: true,
     },
     {
       id: 'assign-quoted',
@@ -150,6 +153,8 @@ const MOCK_FORWARDED_ASSIGNMENTS: MailAssignmentListResponseDto = {
       quoteCreatedAtFormatted: '27/11/2026 à 10:20',
       isUnopened: false,
       isUnopenedAlert: false,
+      contactExists: true,
+      isMissingContactAlert: false,
     },
   ],
 };
@@ -440,24 +445,30 @@ describe('CrmTimingComponent', () => {
   // -------------------------------------------------------------------------
   // SECTION 9 : ONGLET MAILS TRANSFÉRÉS (SUIVI SANS COTATION AUTO)
   // -------------------------------------------------------------------------
-  it('devrait afficher les 3 jalons réels (Transféré, Ouvert, Cotation) dans l’onglet Mails transférés', () => {
+  it('devrait afficher les 4 jalons réels (Transféré, Ouvert, Contact CRM, Cotation) et l’alerte contact non créé', () => {
     component.switchSubTab('forwarded');
     fixture.detectChanges();
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('#forwarded-mails-panel')).toBeTruthy();
+    expect(host.textContent || '').toContain('Contacts non créés : 1');
 
     const unopenedRow = host.querySelector('[data-assignment-id="assign-unopened"]');
     expect(unopenedRow?.querySelector('[data-forward-step="sent"]')?.getAttribute('data-forward-state')).toBe('done');
     expect(unopenedRow?.querySelector('[data-forward-step="opened"]')?.getAttribute('data-forward-state')).toBe('pending');
+    expect(unopenedRow?.querySelector('[data-forward-step="contact"]')?.getAttribute('data-forward-state')).toBe('pending');
     expect(unopenedRow?.querySelector('[data-forward-step="quote"]')?.getAttribute('data-forward-state')).toBe('pending');
     expect(unopenedRow?.textContent || '').toContain('En attente d’ouverture');
+    expect(unopenedRow?.textContent || '').toContain('Contact non créé');
+    expect(unopenedRow?.textContent || '').toContain('Alerte : non créé (> 2h)');
     expect(unopenedRow?.textContent || '').toContain('Aucune cotation créée');
 
     const quotedRow = host.querySelector('[data-assignment-id="assign-quoted"]');
     expect(quotedRow?.querySelector('[data-forward-step="sent"]')?.getAttribute('data-forward-state')).toBe('done');
     expect(quotedRow?.querySelector('[data-forward-step="opened"]')?.getAttribute('data-forward-state')).toBe('done');
+    expect(quotedRow?.querySelector('[data-forward-step="contact"]')?.getAttribute('data-forward-state')).toBe('done');
     expect(quotedRow?.querySelector('[data-forward-step="quote"]')?.getAttribute('data-forward-state')).toBe('done');
+    expect(quotedRow?.textContent || '').toContain('Contact rattaché');
     expect(quotedRow?.textContent || '').toContain('COT-2026-001');
   });
 

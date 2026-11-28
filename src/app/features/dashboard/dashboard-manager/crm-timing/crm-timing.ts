@@ -47,6 +47,7 @@ export interface CalendarDayCell {
   host: {
     '(document:click)': 'onDocumentClick($event)',
     '(document:keydown.escape)': 'onEscape()',
+    '(window:focus)': 'onWindowFocus()',
   },
 })
 export class CrmTimingComponent implements OnInit, OnDestroy {
@@ -297,17 +298,22 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
       date: this.selectedDate(),
       repId,
     };
-    const tasks: Promise<unknown>[] = [this.quoteService.loadTimingAnalytics(filter)];
-    if (this.mailService && typeof this.mailService.listMailAssignments === 'function') {
-      tasks.push(
-        this.mailService.listMailAssignments({
-          period: this.currentPeriod(),
-          date: this.selectedDate(),
-          repId,
-        })
-      );
+    await Promise.all([
+      this.quoteService.loadTimingAnalytics(filter),
+      this.loadForwardedAssignments(),
+    ]);
+  }
+
+  public async loadForwardedAssignments(): Promise<void> {
+    if (!this.mailService || typeof this.mailService.listMailAssignments !== 'function') {
+      return;
     }
-    await Promise.all(tasks);
+    const repId = this.selectedRepFilter() !== 'all' ? this.selectedRepFilter() : undefined;
+    await this.mailService.listMailAssignments({
+      period: this.currentPeriod(),
+      date: this.selectedDate(),
+      repId,
+    });
   }
 
   // --- Gestion du sélecteur temporel et du calendrier ---
@@ -364,6 +370,15 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
 
   public switchSubTab(tab: 'quotes' | 'forwarded' | 'reps' | 'analytics'): void {
     this.currentSubTab.set(tab);
+    if (tab === 'forwarded') {
+      void this.loadForwardedAssignments();
+    }
+  }
+
+  public onWindowFocus(): void {
+    if (this.currentSubTab() === 'forwarded' && !this.isForwardedLoading()) {
+      void this.loadForwardedAssignments();
+    }
   }
 
   public filterBySla(status: 'all' | 'overdue' | 'compliant' | 'unopened' | 'blocked'): void {

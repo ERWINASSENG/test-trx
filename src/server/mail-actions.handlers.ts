@@ -4,6 +4,7 @@ import { writeAuditLog } from './audit-log';
 import { getSupabaseAdmin } from './auth';
 import { mailProvider } from './mail-imap';
 import {
+  findExistingClientByEmail,
   findMailAssignmentForQuoteCreation,
   isInternalCompanyEmail,
   markMailAssignmentOpenedByMessageId,
@@ -555,43 +556,22 @@ export const createQuoteFromMailHandler = async (
       return;
     }
 
-    let prospectId: string | null = null;
-    const { data: existingProspect } = await adminClient
-      .from('prospects')
-      .select('id')
-      .ilike('email', senderEmail.replace(/[%_]/g, ''))
-      .limit(1)
-      .maybeSingle();
-
-    if (existingProspect?.id) {
-      prospectId = String(existingProspect.id);
-    } else {
-      const cleanName = senderName && senderName.toLowerCase() !== senderEmail ? senderName.slice(0, 120) : null;
-      const { data: createdProspect, error: prospectErr } = await adminClient
-        .from('prospects')
-        .insert({
-          company_name: (cleanName || senderEmail).slice(0, 150),
-          contact_name: cleanName,
-          email: senderEmail,
-          phone: null,
-          country: null,
-          sector: null,
-          contact_role: null,
-          estimated_value: null,
-          source: 'outlook_imap',
-          status: 'new',
-          assigned_to: actor.id,
-          created_by: actor.id,
-        })
-        .select('id')
-        .single();
-
-      if (prospectErr || !createdProspect?.id) {
-        res.status(500).json({ error: 'Impossible d’associer un contact à cette cotation.' });
-        return;
-      }
-      prospectId = String(createdProspect.id);
+    // Rattachement STRICT par email exact (zéro création automatique de contact/prospect)
+    const existingClient = await findExistingClientByEmail(adminClient, senderEmail);
+    if (!existingClient) {
+      res.status(422).json({
+        code: 'MAIL_CONTACT_NOT_FOUND',
+        error:
+          'Aucun contact/client trouvé pour cette adresse email. Seul le commercial peut décider de créer ce contact avant de créer la cotation.',
+        clientEmail: senderEmail,
+        clientName:
+          senderName && senderName.toLowerCase() !== senderEmail ? senderName.slice(0, 120) : null,
+      });
+      return;
     }
+
+    const prospectId = existingClient.prospectId;
+    const contactId = existingClient.contactId;
 
     // 5. Création de la cotation brouillon vide (règle zéro donnée devinée)
     const descColId = crypto.randomUUID();
@@ -610,7 +590,7 @@ export const createQuoteFromMailHandler = async (
       .insert({
         prospect_id: prospectId,
         opportunity_id: null,
-        contact_id: null,
+        contact_id: contactId,
         assigned_to: actor.id,
         assigned_at: matchedAssignment ? matchedAssignment.forwarded_at : createdIso,
         created_by: actor.id,

@@ -30,6 +30,12 @@ const MAX_ASSIGNMENTS_LIMIT = 100;
 const MAX_NOTE_LENGTH = 1000;
 const MAX_CLIENT_NAME_LENGTH = 160;
 const UNOPENED_ASSIGNMENT_ALERT_MINUTES = 240; // 4h
+export const MISSING_CONTACT_ALERT_MINUTES = 120; // 2h après ouverture sans création de contact
+
+export interface ExistingClientMatch {
+  prospectId: string;
+  contactId: string | null;
+}
 
 export interface ValidatedForwardAssignPayload {
   assignedTo: string;
@@ -298,6 +304,96 @@ export async function isInternalCompanyEmail(
   return (mailboxRes.data || []).some(
     (row) => String(row.email_address || '').trim().toLowerCase() === normalized
   );
+}
+
+/**
+ * Rattachement strict par adresse email exacte (insensible à la casse)
+ * sur public.prospect_contacts et public.prospects.
+ * Règle métier : ne crée JAMAIS de contact ni de prospect automatiquement.
+ */
+export async function findExistingClientByEmail(
+  adminClient: SupabaseClient,
+  email: string
+): Promise<ExistingClientMatch | null> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized || !STRICT_EMAIL_PATTERN.test(normalized)) {
+    return null;
+  }
+
+  // S4 : neutraliser % et _ avant .ilike(), puis vérifier l'égalité stricte en JS
+  const safePattern = normalized.replace(/[%_]/g, '');
+  const [contactsRes, prospectsRes] = await Promise.all([
+    adminClient
+      .from('prospect_contacts')
+      .select('id, prospect_id, email')
+      .ilike('email', safePattern)
+      .order('is_primary', { ascending: false })
+      .limit(10),
+    adminClient
+      .from('prospects')
+      .select('id, email')
+      .ilike('email', safePattern)
+      .order('updated_at', { ascending: false })
+      .limit(10),
+  ]);
+
+  const exactContact = (contactsRes.data || []).find(
+    (row) => String(row.email || '').trim().toLowerCase() === normalized
+  );
+  if (exactContact?.id && exactContact.prospect_id) {
+    return {
+      prospectId: String(exactContact.prospect_id),
+      contactId: String(exactContact.id),
+    };
+  }
+
+  const exactProspect = (prospectsRes.data || []).find(
+    (row) => String(row.email || '').trim().toLowerCase() === normalized
+  );
+  if (exactProspect?.id) {
+    return {
+      prospectId: String(exactProspect.id),
+      contactId: null,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Vérifie en lot (borné ≤ 100 emails uniques) quels emails clients existent déjà
+ * dans public.prospects ou public.prospect_contacts (correspondance exacte uniquement).
+ */
+export async function findExistingClientEmailsSet(
+  adminClient: SupabaseClient,
+  emails: string[]
+): Promise<Set<string>> {
+  const uniqueEmails = [
+    ...new Set(
+      emails
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => Boolean(e) && STRICT_EMAIL_PATTERN.test(e))
+    ),
+  ].slice(0, MAX_ASSIGNMENTS_LIMIT);
+
+  const existing = new Set<string>();
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < uniqueEmails.length; i += BATCH_SIZE) {
+    const chunk = uniqueEmails.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      chunk.map(async (email) => ({
+        email,
+        found: Boolean(await findExistingClientByEmail(adminClient, email)),
+      }))
+    );
+    for (const item of results) {
+      if (item.found) {
+        existing.add(item.email);
+      }
+    }
+  }
+
+  return existing;
 }
 
 /**
@@ -667,9 +763,9 @@ export const listMailAssignmentsHandler = async (
     return;
   }
 
-  const [canReadTiming, canManageQuotes] = await Promise.all([
+  const [canReadTiming, canAssignQuotes] = await Promise.all([
     hasPermission(actor.id, 'quotes.timing.read', undefined),
-    hasPermission(actor.id, 'quotes.manage', undefined),
+    hasPermission(actor.id, 'quotes.assign', undefined),
   ]);
 
   if (!canReadTiming) {
@@ -719,8 +815,8 @@ export const listMailAssignmentsHandler = async (
     .order('forwarded_at', { ascending: false })
     .limit(MAX_ASSIGNMENTS_LIMIT);
 
-  // Scoping S1 : sans droit global quotes.manage, l'acteur ne voit que ses propres transferts
-  if (!canManageQuotes) {
+  // Scoping S1 : sans droit d'attribution d'équipe quotes.assign, l'acteur ne voit que ses propres transferts
+  if (!canAssignQuotes) {
     query = query.or(`manager_user_id.eq.${actor.id},assigned_to.eq.${actor.id}`);
   }
   if (repFilter) {
@@ -752,13 +848,20 @@ export const listMailAssignmentsHandler = async (
     ),
   ];
 
-  const [profilesRes, quotesRes] = await Promise.all([
+  const clientEmailsToCheck = assignmentRows
+    .filter((row) => !row.quote_id)
+    .map((row) => String(row.client_email || ''));
+
+  const [profilesRes, quotesRes, existingEmailsSet] = await Promise.all([
     userIds.length
       ? adminClient.from('profiles').select('id, first_name, last_name, email').in('id', userIds)
       : { data: [], error: null },
     quoteIds.length
       ? adminClient.from('sales_quotes').select('id, quote_number, status').in('id', quoteIds)
       : { data: [], error: null },
+    clientEmailsToCheck.length
+      ? findExistingClientEmailsSet(adminClient, clientEmailsToCheck)
+      : Promise.resolve(new Set<string>()),
   ]);
 
   const profileMap = new Map(
@@ -778,6 +881,7 @@ export const listMailAssignmentsHandler = async (
   let unopenedCount = 0;
   let openedCount = 0;
   let quoteCreatedCount = 0;
+  let missingContactCount = 0;
   const nowMs = Date.now();
 
   const assignments = assignmentRows.map((row) => {
@@ -787,6 +891,7 @@ export const listMailAssignmentsHandler = async (
     const quoteCreatedAt = typeof row.quote_created_at === 'string' ? row.quote_created_at : null;
     const quoteId = typeof row.quote_id === 'string' ? row.quote_id : null;
     const linkedQuote = quoteId ? quoteMap.get(quoteId) : null;
+    const clientEmail = String(row.client_email);
 
     const forwardedMs = new Date(forwardedAt).getTime();
     const minutesSinceForwarded = Math.max(0, Math.round((nowMs - forwardedMs) / 60000));
@@ -794,6 +899,15 @@ export const listMailAssignmentsHandler = async (
     const isUnopenedAlert =
       isUnopened && minutesSinceForwarded >= UNOPENED_ASSIGNMENT_ALERT_MINUTES;
 
+    const contactExists =
+      Boolean(quoteId) || existingEmailsSet.has(clientEmail.trim().toLowerCase());
+    const minutesSinceOpened = openedAt
+      ? Math.max(0, Math.round((nowMs - new Date(openedAt).getTime()) / 60000))
+      : 0;
+    const isMissingContactAlert =
+      !contactExists && Boolean(openedAt) && minutesSinceOpened >= MISSING_CONTACT_ALERT_MINUTES;
+
+    if (!contactExists) missingContactCount++;
     if (status === 'quote_created') quoteCreatedCount++;
     else if (openedAt || status === 'opened') openedCount++;
     else unopenedCount++;
@@ -804,7 +918,7 @@ export const listMailAssignmentsHandler = async (
       managerName: profileMap.get(String(row.manager_user_id)) || 'Manager',
       assignedTo: String(row.assigned_to),
       repName: profileMap.get(String(row.assigned_to)) || 'Commercial',
-      clientEmail: String(row.client_email),
+      clientEmail,
       clientName: typeof row.client_name === 'string' ? row.client_name : null,
       subject: String(row.subject),
       managerNote: typeof row.manager_note === 'string' ? row.manager_note : null,
@@ -826,6 +940,8 @@ export const listMailAssignmentsHandler = async (
         : 'Aucune cotation créée',
       isUnopened,
       isUnopenedAlert,
+      contactExists,
+      isMissingContactAlert,
     };
   });
 
@@ -835,6 +951,7 @@ export const listMailAssignmentsHandler = async (
       unopenedCount,
       openedCount,
       quoteCreatedCount,
+      missingContactCount,
     },
     assignments,
   });

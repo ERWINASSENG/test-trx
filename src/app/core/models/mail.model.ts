@@ -99,6 +99,8 @@ export type MailErrorCode =
   | 'MAIL_SMTP_SEND_FAILED'
   | 'MAIL_ATTACHMENT_TOO_LARGE'
   | 'MAIL_ATTACHMENT_NOT_FOUND'
+  | 'MAIL_CONTACT_NOT_FOUND'
+  | 'MAIL_INTERNAL_SENDER_GUARD'
   | 'UNKNOWN';
 
 export type MailMoveTarget = 'trash' | 'archive';
@@ -188,6 +190,8 @@ export interface MailAssignmentItemDto {
   quoteCreatedAtFormatted: string;
   isUnopened: boolean;
   isUnopenedAlert: boolean;
+  contactExists?: boolean;
+  isMissingContactAlert?: boolean;
 }
 
 export interface MailAssignmentSummaryDto {
@@ -195,6 +199,7 @@ export interface MailAssignmentSummaryDto {
   unopenedCount: number;
   openedCount: number;
   quoteCreatedCount: number;
+  missingContactCount?: number;
 }
 
 export interface MailAssignmentListResponseDto {
