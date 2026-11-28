@@ -599,10 +599,11 @@ export const forwardAssignMailHandler = async (
     adminClient.from('mail_send_log').insert({
       user_id: actor.id,
       account_id: String(managerAccount.id),
-      message_id: forwardedMessageId,
-      recipients_count: 1,
-      subject_preview: fwdSubject.slice(0, 120),
+      recipient_count: 1,
+      subject_preview: fwdSubject.slice(0, 160),
+      smtp_message_id: forwardedMessageId,
       status: 'sent',
+      sent_folder_appended: Boolean(sendResult.sentFolderAppended),
     }),
     createAppNotification(adminClient, {
       recipientId: validated.data.assignedTo,

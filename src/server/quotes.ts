@@ -267,9 +267,17 @@ const validateColumns = (
   return { columns, totalColumnId: totalColumn.id };
 };
 
-const validateRows = (value: unknown, columns: QuoteColumn[]): { rows?: QuoteRow[]; error?: string } => {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ROWS) {
-    return { error: `La cotation doit contenir entre 1 et ${MAX_ROWS} lignes.` };
+const validateRows = (
+  value: unknown,
+  columns: QuoteColumn[],
+  allowEmpty = false
+): { rows?: QuoteRow[]; error?: string } => {
+  if (!Array.isArray(value) || value.length > MAX_ROWS || (!allowEmpty && value.length === 0)) {
+    return {
+      error: allowEmpty
+        ? `La cotation ne peut pas contenir plus de ${MAX_ROWS} lignes.`
+        : `La cotation doit contenir entre 1 et ${MAX_ROWS} lignes pour être envoyée ou acceptée.`,
+    };
   }
 
   const columnIds = new Set(columns.map((column) => column.id));
@@ -364,6 +372,19 @@ export function validateQuotePayload(
     data.currency = value['currency'].trim().toUpperCase();
   } else if (!partial) data.currency = 'XAF';
 
+  if (Object.hasOwn(value, 'status')) {
+    if (typeof value['status'] !== 'string' || !QUOTE_STATUSES.includes(value['status'] as QuoteStatus)) {
+      return { error: 'Le statut de la cotation est invalide.' };
+    }
+    data.status = value['status'] as QuoteStatus;
+  } else if (!partial) data.status = 'draft';
+
+  const allowEmptyRows =
+    data.status === undefined ||
+    data.status === 'draft' ||
+    data.status === 'rejected' ||
+    data.status === 'expired';
+
   const structureProvided = Object.hasOwn(value, 'columns') || Object.hasOwn(value, 'rows') || Object.hasOwn(value, 'totalColumnId');
   if (structureProvided || !partial) {
     if (partial && (!Object.hasOwn(value, 'columns') || !Object.hasOwn(value, 'rows') || !Object.hasOwn(value, 'totalColumnId'))) {
@@ -373,7 +394,7 @@ export function validateQuotePayload(
     if (validatedColumns.error || !validatedColumns.columns || !validatedColumns.totalColumnId) {
       return { error: validatedColumns.error || 'La structure de la cotation est invalide.' };
     }
-    const validatedRows = validateRows(value['rows'], validatedColumns.columns);
+    const validatedRows = validateRows(value['rows'], validatedColumns.columns, allowEmptyRows);
     if (validatedRows.error || !validatedRows.rows) {
       return { error: validatedRows.error || 'Les lignes de la cotation sont invalides.' };
     }
@@ -391,13 +412,6 @@ export function validateQuotePayload(
     data.rows = validatedRows.rows;
     data.totalColumnId = validatedColumns.totalColumnId;
   }
-
-  if (Object.hasOwn(value, 'status')) {
-    if (typeof value['status'] !== 'string' || !QUOTE_STATUSES.includes(value['status'] as QuoteStatus)) {
-      return { error: 'Le statut de la cotation est invalide.' };
-    }
-    data.status = value['status'] as QuoteStatus;
-  } else if (!partial) data.status = 'draft';
 
   if (Object.hasOwn(value, 'validUntil')) {
     if (value['validUntil'] === null || value['validUntil'] === '') data.validUntil = null;
@@ -1014,6 +1028,12 @@ export const updateQuoteHandler = async (req: express.Request, res: express.Resp
   const nextData = { ...validated.data };
   if (!isQuoteStatusTransitionAllowed(current.status as QuoteStatus, nextData.status)) {
     res.status(409).json({ error: 'Une cotation acceptée ne peut pas revenir à un autre statut.' });
+    return;
+  }
+  const effectiveStatus = (nextData.status ?? current.status) as QuoteStatus;
+  const effectiveRows = nextData.rows ?? (Array.isArray(current.rows) ? current.rows : []);
+  if ((effectiveStatus === 'sent' || effectiveStatus === 'accepted') && effectiveRows.length === 0) {
+    res.status(400).json({ error: 'Ajoutez au moins 1 ligne de chiffrage avant d’envoyer ou d’accepter la cotation.' });
     return;
   }
   if (nextData.prospectId && nextData.prospectId !== current.prospect_id

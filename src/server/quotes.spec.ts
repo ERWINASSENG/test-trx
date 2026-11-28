@@ -132,6 +132,37 @@ describe('validateQuotePayload', () => {
       rows: [{ ...payload.rows[0], 'unknown-column': 'interdit' }],
     }).error).toContain('colonne inconnue');
   });
+
+  it('autorise 0 ligne sur un brouillon mais exige au moins 1 ligne pour envoyer ou accepter', () => {
+    const emptyDraft = validateQuotePayload({
+      ...validPayload(),
+      status: 'draft',
+      rows: [],
+    });
+    expect(emptyDraft.error).toBeUndefined();
+    expect(emptyDraft.data?.rows).toEqual([]);
+
+    const emptySent = validateQuotePayload({
+      ...validPayload(),
+      status: 'sent',
+      rows: [],
+    });
+    expect(emptySent.error).toContain('entre 1 et 200 lignes');
+
+    const emptyAccepted = validateQuotePayload({
+      ...validPayload(),
+      status: 'accepted',
+      rows: [],
+    });
+    expect(emptyAccepted.error).toContain('entre 1 et 200 lignes');
+
+    const tooManyRows = validateQuotePayload({
+      ...validPayload(),
+      status: 'draft',
+      rows: Array.from({ length: 201 }, () => ({ [descriptionId]: 'Ligne', [amountId]: 100 })),
+    });
+    expect(tooManyRows.error).toContain('200 lignes');
+  });
 });
 
 describe('isQuoteStatusTransitionAllowed', () => {

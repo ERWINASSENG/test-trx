@@ -1,24 +1,3 @@
--- ==============================================================================
--- DIGITAL-TRX — Script de RECRÉATION FIDÈLE DE LA STRUCTURE RÉELLE DE PRODUCTION
--- Vérifié par introspection directe et synchronisé avec le projet Supabase
--- "acpnphsvdcvagljlcrvl" le 04/11/2026.
--- ==============================================================================
--- Ce fichier documente et recrée l'intégralité du schéma de production :
---   1. Schémas `public` et `private` étanches avec fonctions utilitaires et de sécurité.
---   2. Typage natif PostgreSQL `date NOT NULL` pour `cashier_transactions.date`.
---   3. Attribution atomique de `piece_comptable` réservée au statut `posted`
---      (`assign_piece_comptable_on_post`), protégeant la séquence contre les trous.
---   4. Vues de reporting comptable calculant strictement le solde sur `status = 'posted'`.
---   5. Suivi des SLA de cotations via `sales_quotes.assigned_at` et son déclencheur.
---   6. Synchronisation temps réel (`broadcast_balance_invalidation`) et RPCs d'agrégation
---      (`get_cashier_summary`, `get_journal_summary`).
---   7. Synchronisation bidirectionnelle du cycle de vie des cotations CRM
---      (`sync_quote_lifecycle_to_sales_crm`).
---   8. Normalisation automatique du signe des montants (`normalize_montant_sign`).
---   9. Matrice RBAC complète pré-amorcée (143 attributions pour admin, manager,
---      commercial, caissière, trésorier).
---  10. 40 politiques Row Level Security actives et étanches.
--- ==============================================================================
 
 BEGIN;
 
@@ -395,6 +374,37 @@ CREATE TABLE public.sales_quotes (
   assigned_at timestamptz,
   sent_at timestamptz,
   responded_at timestamptz,
+  source_channel text NOT NULL DEFAULT 'manual'
+    CONSTRAINT sales_quotes_source_channel_check CHECK (source_channel IN ('manual', 'outlook_imap')),
+  outlook_read_at timestamptz NULL,
+  first_opened_at timestamptz NULL,
+  blocked_at timestamptz NULL,
+  blocked_category text NULL
+    CONSTRAINT sales_quotes_blocked_category_check CHECK (
+      blocked_category IS NULL OR blocked_category IN (
+        'waiting_carrier',
+        'missing_client_info',
+        'pricing_approval',
+        'technical_issue',
+        'other'
+      )
+    ),
+  blocked_reason text NULL
+    CONSTRAINT sales_quotes_blocked_reason_length_check CHECK (
+      blocked_reason IS NULL OR char_length(blocked_reason) <= 500
+    ),
+  source_email_sender text NULL
+    CONSTRAINT sales_quotes_source_email_sender_len_check CHECK (
+      source_email_sender IS NULL OR char_length(source_email_sender) <= 320
+    ),
+  source_email_subject text NULL
+    CONSTRAINT sales_quotes_source_email_subject_len_check CHECK (
+      source_email_subject IS NULL OR char_length(source_email_subject) <= 500
+    ),
+  source_email_body_text text NULL
+    CONSTRAINT sales_quotes_source_email_body_len_check CHECK (
+      source_email_body_text IS NULL OR char_length(source_email_body_text) <= 10000
+    ),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -609,6 +619,173 @@ CREATE INDEX idx_access_user_roles_expiration ON public.access_user_roles (expir
 CREATE INDEX idx_access_user_overrides_lookup ON public.access_user_overrides (user_id, permission_key, expires_at);
 CREATE INDEX idx_access_audit_log_subject_created ON public.access_audit_log (subject_user_id, created_at DESC);
 CREATE INDEX idx_access_audit_log_actor_created ON public.access_audit_log (actor_user_id, created_at DESC);
+
+-- Événements chronologiques des cotations (timeline + suivi temps réel)
+CREATE TABLE public.sales_quote_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  quote_id uuid NOT NULL REFERENCES public.sales_quotes(id) ON DELETE CASCADE,
+  event_type text NOT NULL CHECK (
+    event_type IN (
+      'created',
+      'email_received',
+      'assigned',
+      'email_seen_in_outlook',
+      'opened_by_rep',
+      'status_changed',
+      'blocked',
+      'unblocked',
+      'sent_to_client',
+      'client_replied'
+    )
+  ),
+  actor_user_id uuid NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_sales_quote_events_quote_created ON public.sales_quote_events (quote_id, created_at DESC);
+
+-- ------------------------------------------------------------------
+-- Module Messagerie intégré & suivi des transferts (mail_*)
+-- ------------------------------------------------------------------
+CREATE TABLE public.mail_global_settings (
+  id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  imap_host text NOT NULL DEFAULT '',
+  imap_port integer NOT NULL DEFAULT 993 CHECK (imap_port BETWEEN 1 AND 65535),
+  imap_tls boolean NOT NULL DEFAULT true,
+  smtp_host text NOT NULL DEFAULT '',
+  smtp_port integer NOT NULL DEFAULT 465 CHECK (smtp_port BETWEEN 1 AND 65535),
+  smtp_tls boolean NOT NULL DEFAULT true,
+  watched_folder text NOT NULL DEFAULT 'INBOX' CHECK (char_length(watched_folder) BETWEEN 1 AND 128),
+  subject_keywords text[] NOT NULL DEFAULT ARRAY[
+    'cotation', 'devis', 'rfq', 'tarif', 'fret', 'quotation',
+    'quote', 'conteneur', 'fcl', 'lcl', 'dédouanement', 'transit'
+  ]::text[],
+  excluded_senders text[] NOT NULL DEFAULT ARRAY[
+    'noreply@', 'no-reply@', 'newsletter@'
+  ]::text[],
+  is_enabled boolean NOT NULL DEFAULT true,
+  updated_by uuid NULL REFERENCES public.profiles(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE public.mail_inbox_accounts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL UNIQUE REFERENCES public.profiles(id) ON DELETE CASCADE,
+  email_address text NOT NULL CHECK (char_length(email_address) BETWEEN 3 AND 254),
+  account_role text NOT NULL DEFAULT 'commercial' CHECK (account_role IN ('manager', 'commercial')),
+  encrypted_password text NOT NULL,
+  last_synced_uid bigint NOT NULL DEFAULT 0 CHECK (last_synced_uid >= 0),
+  last_synced_at timestamptz NULL,
+  last_error text NULL CHECK (last_error IS NULL OR char_length(last_error) <= 500),
+  is_active boolean NOT NULL DEFAULT true,
+  provider text NOT NULL DEFAULT 'imap'
+    CONSTRAINT mail_inbox_accounts_provider_check CHECK (provider IN ('imap')),
+  display_name text NULL
+    CONSTRAINT mail_inbox_accounts_display_name_len_check CHECK (display_name IS NULL OR char_length(display_name) <= 120),
+  signature_text text NULL
+    CONSTRAINT mail_inbox_accounts_signature_text_len_check CHECK (signature_text IS NULL OR char_length(signature_text) <= 2000),
+  sent_folder text NULL,
+  drafts_folder text NULL,
+  trash_folder text NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT mail_inbox_accounts_folder_names_len_check CHECK (
+    (sent_folder IS NULL OR char_length(sent_folder) BETWEEN 1 AND 128)
+    AND (drafts_folder IS NULL OR char_length(drafts_folder) BETWEEN 1 AND 128)
+    AND (trash_folder IS NULL OR char_length(trash_folder) BETWEEN 1 AND 128)
+  )
+);
+CREATE UNIQUE INDEX idx_mail_inbox_accounts_email_lower ON public.mail_inbox_accounts (lower(email_address));
+
+ALTER TABLE public.sales_quotes
+  ADD COLUMN source_mailbox_account_id uuid NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE SET NULL;
+
+CREATE TABLE public.mail_ingested_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE CASCADE,
+  imap_uid bigint NOT NULL CHECK (imap_uid >= 0),
+  internet_message_id text NULL,
+  in_reply_to text NULL,
+  quote_id uuid NULL REFERENCES public.sales_quotes(id) ON DELETE SET NULL,
+  sender_email text NULL,
+  subject text NULL,
+  status text NOT NULL DEFAULT 'ingested' CHECK (status IN ('ingested', 'reply_linked', 'ignored')),
+  is_seen_in_outlook boolean NOT NULL DEFAULT false,
+  seen_detected_at timestamptz NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (account_id, imap_uid)
+);
+CREATE INDEX idx_mail_ingested_messages_msg_id
+  ON public.mail_ingested_messages (internet_message_id)
+  WHERE internet_message_id IS NOT NULL;
+CREATE INDEX idx_mail_ingested_messages_unseen
+  ON public.mail_ingested_messages (account_id, is_seen_in_outlook)
+  WHERE status = 'ingested' AND is_seen_in_outlook IS FALSE;
+
+CREATE TABLE public.mail_send_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  account_id uuid NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE SET NULL,
+  recipient_count integer NOT NULL CHECK (recipient_count BETWEEN 1 AND 50),
+  subject_preview text NOT NULL DEFAULT '' CHECK (char_length(subject_preview) <= 160),
+  smtp_message_id text NULL CHECK (smtp_message_id IS NULL OR char_length(smtp_message_id) <= 255),
+  status text NOT NULL CHECK (status IN ('sent', 'failed')),
+  sent_folder_appended boolean NOT NULL DEFAULT false,
+  error_code text NULL CHECK (error_code IS NULL OR char_length(error_code) <= 64),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_mail_send_log_user_created ON public.mail_send_log (user_id, created_at DESC);
+
+CREATE TABLE public.mail_links (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  account_id uuid NOT NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE CASCADE,
+  internet_message_id text NULL CHECK (internet_message_id IS NULL OR char_length(internet_message_id) <= 255),
+  folder text NOT NULL CHECK (char_length(folder) BETWEEN 1 AND 128),
+  imap_uid bigint NOT NULL CHECK (imap_uid > 0),
+  entity_type text NOT NULL CHECK (entity_type IN ('quote')),
+  entity_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (account_id, folder, imap_uid, entity_type)
+);
+CREATE UNIQUE INDEX idx_mail_links_account_msg_entity
+  ON public.mail_links (account_id, internet_message_id, entity_type)
+  WHERE internet_message_id IS NOT NULL;
+CREATE INDEX idx_mail_links_entity ON public.mail_links (entity_type, entity_id);
+
+CREATE TABLE public.mail_assignments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  manager_user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  assigned_to uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  source_account_id uuid NOT NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE CASCADE,
+  assigned_mailbox_account_id uuid NULL REFERENCES public.mail_inbox_accounts(id) ON DELETE SET NULL,
+  source_internet_message_id text NULL CHECK (
+    source_internet_message_id IS NULL OR char_length(source_internet_message_id) <= 255
+  ),
+  forwarded_message_id text NOT NULL CHECK (char_length(forwarded_message_id) BETWEEN 3 AND 255),
+  assigned_imap_uid bigint NULL CHECK (assigned_imap_uid IS NULL OR assigned_imap_uid > 0),
+  client_email text NOT NULL CHECK (char_length(client_email) BETWEEN 3 AND 254),
+  client_name text NULL CHECK (client_name IS NULL OR char_length(client_name) <= 160),
+  subject text NOT NULL CHECK (char_length(subject) BETWEEN 1 AND 300),
+  manager_note text NULL CHECK (manager_note IS NULL OR char_length(manager_note) <= 1000),
+  status text NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'opened', 'quote_created')),
+  forwarded_at timestamptz NOT NULL DEFAULT now(),
+  opened_at timestamptz NULL,
+  opened_channel text NULL CHECK (opened_channel IS NULL OR opened_channel IN ('webmail', 'imap_seen')),
+  quote_id uuid NULL REFERENCES public.sales_quotes(id) ON DELETE SET NULL,
+  quote_created_at timestamptz NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (assigned_to, forwarded_message_id)
+);
+CREATE INDEX idx_mail_assignments_forwarded_at ON public.mail_assignments (forwarded_at DESC);
+CREATE INDEX idx_mail_assignments_assigned_unopened
+  ON public.mail_assignments (assigned_to, forwarded_at DESC)
+  WHERE opened_at IS NULL;
+CREATE INDEX idx_mail_assignments_manager ON public.mail_assignments (manager_user_id, forwarded_at DESC);
+CREATE INDEX idx_mail_assignments_quote_id
+  ON public.mail_assignments (quote_id)
+  WHERE quote_id IS NOT NULL;
 
 -- ------------------------------------------------------------------
 -- Vues de reporting caisse
@@ -1327,7 +1504,7 @@ BEGIN
       WHEN 'accepted' THEN 'won'
       WHEN 'rejected' THEN 'lost'
       WHEN 'expired' THEN 'lost'
-      ELSE 'quote_preparation'
+      ELSE 'new'
     END;
 
     INSERT INTO public.sales_opportunities (
@@ -1353,7 +1530,7 @@ BEGIN
       NEW.created_by,
       NEW.title,
       initial_stage,
-      'sea',
+      NULL,
       nullif(freight ->> 'portOfLoading', ''),
       nullif(freight ->> 'portOfDischarge', ''),
       nullif(freight ->> 'goodsDescription', ''),
@@ -1369,7 +1546,6 @@ BEGIN
     UPDATE public.sales_opportunities
     SET assigned_to = NEW.assigned_to,
         title = NEW.title,
-        transport_mode = 'sea',
         origin = nullif(coalesce(NEW.sea_freight, '{}'::jsonb) ->> 'portOfLoading', ''),
         destination = nullif(coalesce(NEW.sea_freight, '{}'::jsonb) ->> 'portOfDischarge', ''),
         goods_description = nullif(coalesce(NEW.sea_freight, '{}'::jsonb) ->> 'goodsDescription', ''),
@@ -1549,11 +1725,6 @@ BEGIN
       SET stage = 'quote_sent'
       WHERE id = NEW.opportunity_id
         AND stage IN ('new', 'qualified', 'quote_preparation', 'quote_sent');
-    ELSIF NEW.status = 'draft' THEN
-      UPDATE public.sales_opportunities
-      SET stage = 'quote_preparation'
-      WHERE id = NEW.opportunity_id
-        AND stage IN ('new', 'qualified', 'quote_preparation');
     ELSIF NEW.status IN ('rejected', 'expired') THEN
       UPDATE public.sales_opportunities
       SET stage = 'lost'
@@ -1569,6 +1740,68 @@ BEGIN
   END IF;
 
   RETURN NEW;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.recompact_cashier_pieces_after_delete()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path = ''
+AS $function$
+DECLARE
+  r_year RECORD;
+  v_counter INT;
+BEGIN
+  FOR r_year IN (
+    SELECT DISTINCT (substring(piece_comptable from '^CSH1/(\d{4})/'))::int AS annee
+    FROM public.cashier_transactions
+    WHERE piece_comptable LIKE 'CSH1/%'
+  ) LOOP
+    IF r_year.annee IS NOT NULL THEN
+      WITH ordered AS (
+        SELECT
+          id,
+          row_number() OVER (
+            ORDER BY
+              COALESCE(NULLIF(substring(piece_comptable from '/(\d+)$'), '')::bigint, 0) ASC,
+              date ASC,
+              created_at ASC,
+              id ASC
+          ) AS rn
+        FROM public.cashier_transactions
+        WHERE piece_comptable LIKE 'CSH1/' || r_year.annee || '/%'
+      )
+      UPDATE public.cashier_transactions t
+      SET piece_comptable = 'TMP_' || r_year.annee || '_' || ordered.rn || '_' || t.id
+      FROM ordered
+      WHERE t.id = ordered.id;
+
+      UPDATE public.cashier_transactions
+      SET piece_comptable = 'CSH1/' || r_year.annee || '/' || lpad(substring(piece_comptable from '^TMP_' || r_year.annee || '_(\d+)'), 5, '0')
+      WHERE piece_comptable LIKE 'TMP_' || r_year.annee || '_%';
+
+      SELECT COALESCE(MAX(NULLIF(substring(piece_comptable from '/(\d+)$'), '')::int), 0)
+      INTO v_counter
+      FROM public.cashier_transactions
+      WHERE piece_comptable LIKE 'CSH1/' || r_year.annee || '/%';
+
+      INSERT INTO public.cashier_piece_counters (annee, dernier_numero)
+      VALUES (r_year.annee, v_counter)
+      ON CONFLICT (annee) DO UPDATE
+      SET dernier_numero = EXCLUDED.dernier_numero;
+    END IF;
+  END LOOP;
+
+  UPDATE public.cashier_piece_counters
+  SET dernier_numero = 0
+  WHERE annee NOT IN (
+    SELECT DISTINCT (substring(piece_comptable from '^CSH1/(\d{4})/'))::int
+    FROM public.cashier_transactions
+    WHERE piece_comptable LIKE 'CSH1/%'
+  );
+
+  RETURN NULL;
 END;
 $function$;
 
@@ -1720,6 +1953,68 @@ AS $function$
     SELECT 1 FROM public.profiles p
     WHERE p.id = (SELECT auth.uid()) AND p.is_active IS TRUE
   );
+$function$;
+
+CREATE OR REPLACE FUNCTION private.has_permission(p_permission_key text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE
+ SECURITY DEFINER
+ SET search_path = ''
+AS $function$
+DECLARE
+  v_user_id uuid := (SELECT auth.uid());
+BEGIN
+  IF v_user_id IS NULL OR p_permission_key IS NULL OR btrim(p_permission_key) = '' THEN
+    RETURN false;
+  END IF;
+
+  IF NOT private.is_active_user() THEN
+    RETURN false;
+  END IF;
+
+  IF private.is_admin() THEN
+    RETURN true;
+  END IF;
+
+  -- Priorité absolue au refus individuel explicite (deny)
+  IF EXISTS (
+    SELECT 1
+    FROM public.access_user_overrides uo
+    WHERE uo.user_id = v_user_id
+      AND uo.permission_key = p_permission_key
+      AND uo.effect = 'deny'
+      AND uo.scope->>'type' = 'all'
+      AND (uo.expires_at IS NULL OR uo.expires_at > now())
+  ) THEN
+    RETURN false;
+  END IF;
+
+  -- Autorisation individuelle explicite (allow)
+  IF EXISTS (
+    SELECT 1
+    FROM public.access_user_overrides uo
+    WHERE uo.user_id = v_user_id
+      AND uo.permission_key = p_permission_key
+      AND uo.effect = 'allow'
+      AND uo.scope->>'type' = 'all'
+      AND (uo.expires_at IS NULL OR uo.expires_at > now())
+  ) THEN
+    RETURN true;
+  END IF;
+
+  -- Autorisation via rôle actif attribué
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.access_user_roles ur
+    JOIN public.access_roles r ON r.id = ur.role_id AND r.is_active IS TRUE
+    JOIN public.access_role_permissions rp ON rp.role_id = r.id
+    WHERE ur.user_id = v_user_id
+      AND (ur.expires_at IS NULL OR ur.expires_at > now())
+      AND rp.permission_key = p_permission_key
+      AND rp.scope->>'type' = 'all'
+  );
+END;
 $function$;
 
 -- Numérotation réelle des écritures de journal : compteur par (journal_id, année).
@@ -2099,6 +2394,10 @@ CREATE TRIGGER trg_audit_cashier_transactions
   AFTER INSERT OR UPDATE OR DELETE ON public.cashier_transactions
   FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
 
+CREATE TRIGGER trg_recompact_cashier_pieces_after_delete
+  AFTER DELETE ON public.cashier_transactions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.recompact_cashier_pieces_after_delete();
+
 CREATE TRIGGER trg_audit_journal_entries
   AFTER INSERT OR UPDATE OR DELETE ON public.journal_entries
   FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
@@ -2194,31 +2493,42 @@ ALTER TABLE public.access_role_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.access_user_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.access_user_overrides ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.access_audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales_quote_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_global_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_inbox_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_ingested_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_send_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mail_assignments ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL PRIVILEGES ON TABLE public.profiles, public.dossiers, public.journals,
   public.journal_entries, public.cashier_piece_counters, public.journal_piece_counters,
   public.audit_logs, public.cashier_transactions, public.prospects,
-  public.sales_quotes, public.sales_quote_templates,
+  public.sales_quotes, public.sales_quote_templates, public.sales_quote_events,
   public.prospect_contacts, public.sales_opportunities, public.sales_activities,
   public.sales_campaigns, public.sales_campaign_prospects,
   public.access_roles, public.access_permissions, public.access_role_permissions,
-  public.access_user_roles, public.access_user_overrides, public.access_audit_log
+  public.access_user_roles, public.access_user_overrides, public.access_audit_log,
+  public.mail_global_settings, public.mail_inbox_accounts, public.mail_ingested_messages,
+  public.mail_send_log, public.mail_links, public.mail_assignments
   FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON SEQUENCE public.sales_quote_number_seq FROM PUBLIC, anon, authenticated;
 
 GRANT SELECT, INSERT, UPDATE ON TABLE public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.dossiers, public.journals, public.journal_entries, public.cashier_transactions TO authenticated;
-GRANT SELECT ON TABLE public.audit_logs TO authenticated;
+GRANT SELECT ON TABLE public.audit_logs, public.sales_quotes, public.sales_quote_events TO authenticated;
 GRANT SELECT ON TABLE public.cashier_balance_summary, public.cashier_transactions_with_balance TO authenticated;
 
 GRANT ALL PRIVILEGES ON TABLE public.profiles, public.dossiers, public.journals,
   public.journal_entries, public.cashier_piece_counters, public.journal_piece_counters,
   public.audit_logs, public.cashier_transactions, public.prospects,
-  public.sales_quotes, public.sales_quote_templates,
+  public.sales_quotes, public.sales_quote_templates, public.sales_quote_events,
   public.prospect_contacts, public.sales_opportunities, public.sales_activities,
   public.sales_campaigns, public.sales_campaign_prospects,
   public.access_roles, public.access_permissions, public.access_role_permissions,
   public.access_user_roles, public.access_user_overrides, public.access_audit_log,
+  public.mail_global_settings, public.mail_inbox_accounts, public.mail_ingested_messages,
+  public.mail_send_log, public.mail_links, public.mail_assignments,
   public.cashier_balance_summary, public.cashier_transactions_with_balance
   TO service_role;
 
@@ -2499,20 +2809,11 @@ CREATE POLICY cashier_transactions_update_own_or_admin ON public.cashier_transac
     )
   );
 
-CREATE POLICY cashier_transactions_delete_own_or_admin ON public.cashier_transactions
+CREATE POLICY cashier_transactions_delete_authorized ON public.cashier_transactions
   FOR DELETE TO authenticated
   USING (
-    public.is_active_user()
-    AND (
-      public.is_admin()
-      OR (
-        COALESCE(created_by, employee_id) = (SELECT auth.uid())
-        AND EXISTS (
-          SELECT 1 FROM public.profiles p
-          WHERE p.id = (SELECT auth.uid()) AND p.is_active IS TRUE AND p.role IN ('caissier', 'caissiere')
-        )
-      )
-    )
+    private.is_active_user()
+    AND (private.is_admin() OR private.has_permission('cashier.delete'))
   );
 
 -- audit_logs
@@ -2535,10 +2836,49 @@ DROP POLICY IF EXISTS app_notifications_service_role_all ON public.app_notificat
 CREATE POLICY app_notifications_service_role_all ON public.app_notifications
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 
--- cotations commerciales : service_role uniquement
+-- cotations commerciales : mutations service_role uniquement ; lecture Realtime filtrée par RLS
 CREATE POLICY sales_quotes_service_role_all ON public.sales_quotes
   FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY sales_quotes_select_realtime_authorized ON public.sales_quotes
+  FOR SELECT TO authenticated
+  USING (
+    private.is_active_user()
+    AND (
+      private.is_admin()
+      OR private.has_permission('quotes.timing.read')
+      OR assigned_to = (SELECT auth.uid())
+      OR created_by = (SELECT auth.uid())
+    )
+  );
 CREATE POLICY sales_quote_templates_service_role_all ON public.sales_quote_templates
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY sales_quote_events_service_role_all ON public.sales_quote_events
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY sales_quote_events_select_authorized ON public.sales_quote_events
+  FOR SELECT TO authenticated
+  USING (
+    private.is_active_user()
+    AND (
+      private.is_admin()
+      OR private.has_permission('quotes.timing.read')
+      OR EXISTS (
+        SELECT 1
+        FROM public.sales_quotes q
+        WHERE q.id = sales_quote_events.quote_id
+          AND (
+            q.assigned_to = (SELECT auth.uid())
+            OR q.created_by = (SELECT auth.uid())
+          )
+      )
+    )
+  );
+
+-- messagerie & transferts mail_* : accès exclusif backend service_role (mail_send_log, mail_links et mail_assignments volontairement sans policy client)
+CREATE POLICY mail_global_settings_service_role_all ON public.mail_global_settings
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY mail_inbox_accounts_service_role_all ON public.mail_inbox_accounts
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY mail_ingested_messages_service_role_all ON public.mail_ingested_messages
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- CRM commercial : service_role uniquement
@@ -2599,23 +2939,31 @@ REVOKE ALL ON FUNCTION public.sync_opportunity_stage_to_sales_quote() FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.sync_opportunity_stage_to_sales_quote() TO service_role;
 REVOKE ALL ON FUNCTION public.validate_sales_quote_contact() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.validate_sales_quote_contact() TO service_role;
+REVOKE EXECUTE ON FUNCTION public.recompact_cashier_pieces_after_delete() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.recompact_cashier_pieces_after_delete() TO service_role;
 
--- Fonctions privées : aucun accès direct via l'API, appelées uniquement par les triggers
+-- Fonctions privées : aucun accès direct via l'API (private.has_permission utilisable dans les policies RLS)
 REVOKE ALL ON FUNCTION private.get_current_user_role() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.is_admin() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.is_active_user() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.has_permission(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.has_permission(text) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION private.assign_journal_entry_piece_comptable() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.audit_row_change() FROM PUBLIC, anon, authenticated;
 
 -- ------------------------------------------------------------------
--- Donnée d'amorçage indispensable : journal Caisse Principale (CSH1)
+-- Données d'amorçage indispensables : journal CSH1 & paramètres mail
 -- ------------------------------------------------------------------
 INSERT INTO public.journals (name, type, ledger_type, sequence_prefix, default_account, currency, is_active)
 VALUES ('Caisse Principale', 'cash', 'Journal des opérations de caisse', 'CSH1', '510000 Valeurs à encaisser', 'XAF', true)
 ON CONFLICT (sequence_prefix) DO NOTHING;
 
+INSERT INTO public.mail_global_settings (id)
+VALUES (1)
+ON CONFLICT (id) DO NOTHING;
+
 -- ------------------------------------------------------------------
--- Amorçage RBAC : catalogue de base (6 rôles système, 41 permissions)
+-- Amorçage RBAC : catalogue complet (8 rôles, 87 permissions)
 -- ------------------------------------------------------------------
 INSERT INTO public.access_roles (role_key, label, description, is_system)
 VALUES
@@ -2700,27 +3048,50 @@ VALUES
   ('module.configuration.view', 'module.configuration', 'view', 'Voir les paramètres', 'Afficher la tuile et ouvrir le module Paramètres.', false),
   ('module.access_control.view', 'module.access_control', 'view', 'Voir la gestion des accès', 'Afficher la tuile et ouvrir la gestion des accès.', false),
   ('quotes.timing.read', 'quotes.timing', 'read', 'Consulter les délais et performances des cotations', 'Permet de visualiser les délais de traitement des cotations, le respect des SLA et la synthèse de performance de l’équipe commerciale.', true),
-  ('module.crm_performance.view', 'module.crm_performance', 'view', 'Voir l’onglet CRM Délais & Cotations', 'Affiche l’onglet CRM dans la barre supérieure de navigation du manager. Ne dispense pas du droit de lecture quotes.timing.read.', false)
+  ('module.crm_performance.view', 'module.crm_performance', 'view', 'Voir l’onglet CRM Délais & Cotations', 'Affiche l’onglet CRM dans la barre supérieure de navigation du manager. Ne dispense pas du droit de lecture quotes.timing.read.', false),
+  ('module.edition.view', 'module.edition', 'view', 'Voir le menu Édition (Rapport de caisse)', 'Afficher le menu Édition → Rapport dans la barre supérieure et accéder à la page /edition/rapport.', false),
+  ('cashier.daily_report.export', 'cashier.daily_report', 'export', 'Prévisualiser et exporter le rapport journalier de caisse', 'Générer l’aperçu et télécharger le rapport journalier officiel CAISSE TRX en PDF (.pdf) et Excel (.xlsx).', true),
+  ('cashier.balance.read', 'cashier.balance', 'read', 'Consulter le solde de caisse', 'Afficher le Solde Actuel, la colonne Solde courant de la caisse et les soldes dans les exports.', true),
+  ('cashier.post', 'cashier', 'post', 'Comptabiliser en caisse', 'Valider et comptabiliser les opérations de caisse en brouillon (attribution de pièce comptable).', true),
+  ('cashier.cancel', 'cashier', 'cancel', 'Annuler en caisse', 'Annuler des opérations du journal de caisse.', true),
+  ('cashier.reset_draft', 'cashier', 'reset_draft', 'Remettre en brouillon en caisse', 'Remettre en brouillon des opérations de caisse (comptabilisées ou annulées).', true),
+  ('cashier.posted.update', 'cashier.posted', 'update', 'Modifier une opération comptabilisée en caisse', 'Modifier directement une écriture de caisse ayant déjà le statut Comptabilisé.', true),
+  ('cashier.attachments.download', 'cashier.attachments', 'download', 'Télécharger les pièces jointes de caisse', 'Télécharger le bordereau récapitulatif des pièces comptables de caisse.', true),
+  ('dashboard.admin.view', 'dashboard.admin', 'view', 'Voir le tableau de bord Administrateur', 'Afficher la vue globale Administrateur du tableau de bord (/dashboard).', true),
+  ('dashboard.manager.view', 'dashboard.manager', 'view', 'Voir le tableau de bord Manager / Trésorier', 'Afficher la vue pilotage Manager & Trésorier du tableau de bord (/dashboard).', false),
+  ('dashboard.commercial.view', 'dashboard.commercial', 'view', 'Voir le tableau de bord Commercial', 'Afficher la vue commerciale dédiée du tableau de bord (/dashboard).', false),
+  ('dossiers.read_all', 'dossiers', 'read_all', 'Voir tous les dossiers de l’équipe', 'Consulter l’ensemble des dossiers d’exploitation, y compris ceux créés ou attribués à d’autres collaborateurs.', true),
+  ('dossiers.assign', 'dossiers', 'assign', 'Attribuer les dossiers à un responsable', 'Lister les responsables actifs et attribuer ou réaffecter un dossier d’exploitation.', true),
+  ('mail.self.connect', 'mail.self', 'connect', 'Connecter sa boîte mail Outlook (Cotations)', 'Connecter sa boîte mail professionnelle IMAP dans Mon Profil pour synchroniser les demandes de cotation.', true),
+  ('module.mail.view', 'module.mail', 'view', 'Accéder au module Messagerie', 'Affiche la tuile Messagerie dans le lanceur d’applications et autorise l’accès à la page /mail.', false),
+  ('mail.read', 'mail', 'read', 'Consulter sa boîte mail intégrée', 'Autorise la lecture en direct (IMAP) des dossiers et messages de sa propre boîte mail connectée.', true),
+  ('mail.send', 'mail', 'send', 'Envoyer des emails depuis la messagerie', 'Autorise l’envoi et la réponse aux emails via SMTP depuis sa propre boîte mail connectée.', true)
 ON CONFLICT (permission_key) DO NOTHING;
 
 -- Octrois "all" (étendue générale), reproduisant la matrice de base
+-- Note : mail.self.connect, module.mail.view, mail.read, mail.send, dossiers.read_all
+-- et dossiers.assign sont accordés UNIQUEMENT au rôle admin par défaut (refus par défaut).
 WITH initial_grants(role_key, permission_key) AS (
   SELECT 'admin', permission_key FROM public.access_permissions
   UNION ALL
   SELECT * FROM (VALUES
-    ('manager', 'apps.view'), ('manager', 'dashboard.view'), ('manager', 'profile.read'), ('manager', 'profile.update'),
-    ('manager', 'cashier.read'), ('manager', 'journals.read'), ('manager', 'journal_entries.read'),
+    ('manager', 'apps.view'), ('manager', 'dashboard.view'), ('manager', 'dashboard.manager.view'),
+    ('manager', 'profile.read'), ('manager', 'profile.update'),
+    ('manager', 'cashier.read'), ('manager', 'cashier.balance.read'), ('manager', 'journals.read'), ('manager', 'journal_entries.read'),
     ('manager', 'journal_entries.chart_read'), ('manager', 'configuration.read'),
     ('manager', 'quotes.timing.read'), ('manager', 'module.crm_performance.view'), ('manager', 'module.crm.view'),
     ('manager', 'crm.read'), ('manager', 'crm.create'), ('manager', 'crm.update'),
     ('caissiere', 'apps.view'), ('caissiere', 'dashboard.view'), ('caissiere', 'profile.read'), ('caissiere', 'profile.update'),
-    ('caissiere', 'cashier.read'), ('caissiere', 'cashier.create'), ('caissiere', 'cashier.update'), ('caissiere', 'cashier.delete'),
+    ('caissiere', 'cashier.read'), ('caissiere', 'cashier.create'), ('caissiere', 'cashier.update'),
     ('caissiere', 'cashier.duplicate'), ('caissiere', 'cashier.status_update'), ('caissiere', 'cashier.import'), ('caissiere', 'cashier.export'),
+    ('caissiere', 'module.edition.view'), ('caissiere', 'cashier.daily_report.export'), ('caissiere', 'cashier.balance.read'),
+    ('caissiere', 'cashier.post'), ('caissiere', 'cashier.cancel'), ('caissiere', 'cashier.attachments.download'),
     ('comptable', 'apps.view'), ('comptable', 'dashboard.view'), ('comptable', 'profile.read'), ('comptable', 'profile.update'),
     ('comptable', 'cashier.read'), ('comptable', 'cashier.export'), ('comptable', 'journals.read'),
     ('comptable', 'journal_entries.read'), ('comptable', 'journal_entries.chart_read'),
-    ('tresorier', 'apps.view'), ('tresorier', 'dashboard.view'), ('tresorier', 'profile.read'), ('tresorier', 'profile.update'),
-    ('tresorier', 'cashier.read'), ('tresorier', 'journals.read'), ('tresorier', 'journals.create'),
+    ('tresorier', 'apps.view'), ('tresorier', 'dashboard.view'), ('tresorier', 'dashboard.manager.view'),
+    ('tresorier', 'profile.read'), ('tresorier', 'profile.update'),
+    ('tresorier', 'cashier.read'), ('tresorier', 'cashier.balance.read'), ('tresorier', 'journals.read'), ('tresorier', 'journals.create'),
     ('tresorier', 'journal_entries.read'), ('tresorier', 'journal_entries.chart_read'), ('tresorier', 'journal_entries.create'),
     ('tresorier', 'journal_entries.update'), ('tresorier', 'journal_entries.delete'),
     ('tresorier', 'configuration.read'), ('tresorier', 'configuration.manage'),
@@ -2776,6 +3147,7 @@ WITH commercial_grants(permission_key) AS (
   VALUES
     ('apps.view'),
     ('dashboard.view'),
+    ('dashboard.commercial.view'),
     ('profile.read'),
     ('profile.update'),
     ('prospects.read'),
@@ -2810,6 +3182,32 @@ JOIN public.access_permissions permissions ON permissions.permission_key = grant
 WHERE roles.role_key = 'commercial'
 ON CONFLICT (role_id, permission_key, scope) DO NOTHING;
 
+-- ------------------------------------------------------------------
+-- Publication Supabase Realtime (tables soumises à la RLS)
+-- ------------------------------------------------------------------
+DO $realtime$
+DECLARE
+  v_table text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    FOREACH v_table IN ARRAY ARRAY[
+      'cashier_transactions',
+      'journal_entries',
+      'sales_quotes',
+      'sales_quote_events'
+    ] LOOP
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = v_table
+      ) THEN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', v_table);
+      END IF;
+    END LOOP;
+  END IF;
+END;
+$realtime$;
 
 -- ------------------------------------------------------------------
 -- pg_cron : Relances automatiques d'activités commerciales
