@@ -13,7 +13,7 @@
         </div>
 
         <!-- Ligne 2 : Transactions (à gauche) et Solde : (à droite) -->
-        <div class="flex items-center justify-between gap-3 mt-1.5 pb-2.5 border-b border-slate-100 dark:border-white/10" id="caisse-subline">
+        <div class="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mt-1.5 pb-2.5 border-b border-slate-100 dark:border-white/10" id="caisse-subline">
           <!-- Transactions à gauche -->
           <a
             [routerLink]="['/caisse']"
@@ -60,7 +60,7 @@
             </div>
 
             <!-- Ligne 2 : Transactions (à gauche) et Solde : (à droite) -->
-            <div class="flex items-center justify-between gap-3 mt-1.5 pb-2.5 border-b border-slate-100 dark:border-white/10">
+            <div class="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mt-1.5 pb-2.5 border-b border-slate-100 dark:border-white/10">
               <!-- Transactions à gauche -->
               <a
                 [routerLink]="['/caisse']"
@@ -83,7 +83,7 @@
           </div>
 
           <!-- Ligne 3 : Courbe Chart.js native du journal -->
-          <div class="relative w-full flex-1 min-h-0 mt-2" [id]="'journal-chart-wrapper-' + journal.id">
+          <div class="relative w-full flex-1 min-h-[12rem] xl:min-h-0 mt-2" [id]="'journal-chart-wrapper-' + journal.id">
             <canvas
               [id]="'chart-canvas-' + journal.id"
               class="w-full h-full block"
@@ -98,8 +98,8 @@
 
   <section class="grid grid-cols-1 gap-3 lg:grid-cols-3" aria-label="Synthèse des opérations de caisse">
     <article class="flex min-h-[280px] flex-col rounded-[22px] border border-[#ebe6d7] bg-[#fbf9f2] p-5 shadow-xs dark:border-white/10 dark:bg-[#0d1f3a] sm:p-6">
-      <header class="flex items-start justify-between gap-3">
-        <div>
+      <header class="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+        <div class="min-w-0">
           <h2 class="text-base font-semibold text-slate-900 dark:text-slate-50">Opérations par statut</h2>
           <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Caisse principale · opérations chargées</p>
         </div>
@@ -145,8 +145,8 @@
     </article>
 
     <article class="flex min-h-[280px] flex-col rounded-[22px] border border-[#ebe6d7] bg-[#fbf9f2] p-5 shadow-xs dark:border-white/10 dark:bg-[#0d1f3a] sm:p-6">
-      <header class="flex items-start justify-between gap-3">
-        <div>
+      <header class="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+        <div class="min-w-0">
           <h2 class="text-base font-semibold text-slate-900 dark:text-slate-50">Dépenses par service</h2>
           <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Caisse principale · dépenses comptabilisées des opérations chargées</p>
         </div>
@@ -183,8 +183,8 @@
     </article>
 
     <article class="flex min-h-[280px] flex-col rounded-[22px] border border-[#ebe6d7] bg-[#fbf9f2] p-5 shadow-xs dark:border-white/10 dark:bg-[#0d1f3a] sm:p-6">
-      <header class="flex items-start justify-between gap-3">
-        <div>
+      <header class="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+        <div class="min-w-0">
           <h2 class="text-base font-semibold text-slate-900 dark:text-slate-50">Principales dépenses</h2>
           <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Par libellé · opérations chargées</p>
         </div>

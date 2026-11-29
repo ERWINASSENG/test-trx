@@ -4,7 +4,7 @@
     <!-- ========================================================================= -->
     <!-- LIGNE 2 : CONTROL PANEL & ACTIONS (Style Odoo 100% conforme à la capture)  -->
     <!-- ========================================================================= -->
-    <div class="control-panel sticky top-0 z-30 w-full bg-[#f4f6f9] dark:bg-[#1b1e24] border-b border-[#d5dce5] dark:border-[#2b303c] transition-colors" id="journal-control-panel">
+    <div class="control-panel sticky top-[50px] z-30 w-full bg-[#f4f6f9] dark:bg-[#1b1e24] border-b border-[#d5dce5] dark:border-[#2b303c] transition-colors" id="journal-control-panel">
       <div class="w-full px-4 sm:px-6 flex flex-wrap lg:flex-nowrap items-center justify-between min-h-[48px] py-1.5 gap-4">
 
         <!-- GAUCHE : Bouton Nouveau violet Odoo + Titre "Journaux ⚙" -->
@@ -40,10 +40,10 @@
         </div>
 
         <!-- CENTRE : Barre de sélection Odoo OU Barre de recherche Odoo -->
-        <div class="cp-center flex-1 max-w-[560px] min-w-[200px]" id="journal-cp-center">
+        <div class="cp-center flex-1 w-full sm:w-auto max-w-[560px] min-w-0" id="journal-cp-center">
           @if (selectedJournalsCount() > 0) {
             <!-- BARRE DE SÉLECTION ODOO STYLE (Badge sélection + Bouton Actions) -->
-            <div class="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-150" id="journal-cp-selection-bar">
+            <div class="flex flex-wrap items-center gap-2 animate-in fade-in zoom-in-95 duration-150" id="journal-cp-selection-bar">
               <!-- Badge [ N sélectionné(s) ✕ ] -->
               <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold bg-[#0b5ed7]/10 text-[#0b5ed7] dark:bg-[#7cb3ff]/15 dark:text-[#a6ccff] border border-[#0b5ed7]/30 dark:border-[#7cb3ff]/40 shadow-2xs select-none" id="journal-cp-selection-badge">
                 <span>{{ selectedJournalsCount() }} sélectionné(s)</span>
@@ -389,23 +389,23 @@
 
   <!-- MODAL DE CRÉATION DE JOURNAL ODOO (Strictement réservée à l'administrateur et au trésorier) -->
   @if (isCreateModalOpen() && canCreateJournal()) {
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div class="w-full max-w-lg bg-white dark:bg-[#0d1f3a] border border-slate-200 dark:border-white/10 rounded-lg shadow-2xl overflow-hidden flex flex-col text-slate-800 dark:text-[#e6e8eb]">
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+      <div class="w-full max-w-lg max-h-[90vh] bg-white dark:bg-[#0d1f3a] border border-slate-200 dark:border-white/10 rounded-lg shadow-2xl overflow-hidden flex flex-col text-slate-800 dark:text-[#e6e8eb]">
         
         <!-- En-tête Modal Odoo -->
-        <div class="flex items-center justify-between px-5 py-3.5 bg-slate-50 dark:bg-[#0a2342] border-b border-slate-200 dark:border-white/10">
+        <div class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 bg-slate-50 dark:bg-[#0a2342] border-b border-slate-200 dark:border-white/10 shrink-0">
           <h2 class="text-sm font-semibold text-slate-900 dark:text-white tracking-wide">Créer un Journal Comptable</h2>
           <button
             type="button"
             (click)="closeCreateModal()"
-            class="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer transition-colors"
+            class="shrink-0 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer transition-colors"
             title="Fermer">
             <mat-icon class="!w-5 !h-5 !text-[20px]">close</mat-icon>
           </button>
         </div>
 
         <!-- Formulaire Modal -->
-        <form [formGroup]="journalForm" (ngSubmit)="submitCreateJournal()" class="p-5 space-y-4 text-xs">
+        <form [formGroup]="journalForm" (ngSubmit)="submitCreateJournal()" class="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
           <!-- Nom du journal -->
           <div>
             <label for="jnl_modal_name" class="block font-medium text-slate-700 dark:text-[#abb1c2] mb-1">
@@ -463,7 +463,7 @@
           </div>
 
           <!-- Pied de modal : Actions -->
-          <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-[#343846]">
+          <div class="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-[#343846]">
             <button
               type="button"
               (click)="closeCreateModal()"

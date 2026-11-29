@@ -7,7 +7,7 @@
     <div class="w-full px-3 sm:px-5 flex items-center justify-between h-[50px] gap-3">
 
       <!-- GAUCHE : Logo TRANSIMEX & Onglets Métier -->
-      <div class="topbar-left flex items-center gap-4 sm:gap-6 min-w-0">
+      <div class="topbar-left flex items-center gap-2.5 sm:gap-4 lg:gap-6 min-w-0">
         <!-- Logo Transimex Préservé & Adaptatif -->
         <a routerLink="/dashboard" class="flex items-center gap-2 group shrink-0" id="topbar-brand-logo" title="Transimex Global Logistics">
           <div class="flex flex-col">
@@ -31,11 +31,11 @@
         </a>
 
         <!-- Séparateur vertical discret -->
-        <div class="hidden sm:block h-5 w-[1px] bg-slate-300 dark:bg-slate-700"></div>
+        <div class="hidden lg:block h-5 w-[1px] bg-slate-300 dark:bg-slate-700 shrink-0"></div>
 
         <!-- Navigation Métier Horizontale (overflow-visible pour laisser flotter les menus déroulants) -->
         @if (isCrmRoute()) {
-          <nav class="flex items-center gap-1 sm:gap-2 overflow-visible select-none" id="topbar-crm-nav" aria-label="Navigation du CRM Commercial">
+          <nav class="hidden lg:flex items-center gap-1 lg:gap-2 overflow-visible select-none" id="topbar-crm-nav" aria-label="Navigation du CRM Commercial">
             @for (item of crmMenuItems; track item.id) {
               <a
                 [routerLink]="['/crm-commercial']"
@@ -49,7 +49,7 @@
             }
           </nav>
         } @else {
-          <nav class="flex items-center gap-2 sm:gap-3 lg:gap-4 overflow-visible select-none" id="topbar-main-nav">
+          <nav class="hidden lg:flex items-center gap-2 lg:gap-4 overflow-visible select-none" id="topbar-main-nav">
             @for (item of visibleMenuItems(); track item.id) {
               @if (item.id === 'configuration') {
                 <div class="relative overflow-visible" id="config-dropdown-container">
@@ -420,22 +420,24 @@
           </div>
         }
 
-        <!-- Bouton Menu Mobile Hamburger -->
+        <!-- Bouton Menu Mobile / Tablette Hamburger -->
         <button
           type="button"
           (click)="toggleMenu()"
-          class="md:hidden p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+          class="lg:hidden p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
           id="topbar-mobile-menu-toggle"
+          [attr.aria-expanded]="isMenuOpen()"
+          aria-controls="topbar-mobile-dropdown"
           aria-label="Ouvrir le menu de navigation">
-          <mat-icon class="!text-[20px] !w-5 !h-5">{{ isMenuOpen() ? 'close' : 'menu' }}</mat-icon>
+          <mat-icon aria-hidden="true" class="!text-[20px] !w-5 !h-5">{{ isMenuOpen() ? 'close' : 'menu' }}</mat-icon>
         </button>
       </div>
 
     </div>
 
-    <!-- MENU DÉROULANT MOBILE -->
+    <!-- MENU DÉROULANT MOBILE / TABLETTE -->
     @if (isMenuOpen()) {
-      <div class="md:hidden border-t border-slate-200 dark:border-[#343a40] bg-white dark:bg-[#212529] px-4 py-3 space-y-1 shadow-xl" id="topbar-mobile-dropdown">
+      <div class="lg:hidden max-h-[calc(100vh-50px)] overflow-y-auto border-t border-slate-200 dark:border-[#343a40] bg-white dark:bg-[#212529] px-4 py-3 space-y-1 shadow-xl" id="topbar-mobile-dropdown">
         @if (isCrmRoute()) {
           @for (item of crmMenuItems; track item.id) {
             <a

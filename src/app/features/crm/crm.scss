@@ -41,6 +41,13 @@
   gap: 12px;
 }
 
+.section-heading,
+.card-actions,
+.card-links,
+.dialog-actions {
+  flex-wrap: wrap;
+}
+
 .section-heading h2,
 .dialog-header h2 {
   margin: 0;
@@ -874,6 +881,7 @@
 .activity-row,
 .campaign-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
@@ -949,6 +957,12 @@
 @media (max-width: 900px) {
   .pipeline-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .opportunity-card {
+    touch-action: pan-y;
   }
 }
 

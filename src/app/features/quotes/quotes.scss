@@ -960,10 +960,14 @@ textarea:focus {
   border: 0;
   border-radius: 0;
   max-height: 280px;
+  overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .odoo-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
 }
 .odoo-table th {
@@ -1036,8 +1040,10 @@ textarea:focus {
 /* Pied d'actions modal Odoo */
 .odoo-footer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 12px 20px;
   border-top: 1px solid var(--quote-border);
   background: var(--quote-surface-muted);
@@ -1195,3 +1201,118 @@ textarea:focus {
 }
 .cashier-action-primary:hover { background: var(--quote-action-hover); }
 .cashier-action-primary mat-icon { width: 16px; height: 16px; font-size: 16px; }
+
+/* ==========================================================================
+ * Responsive — Tablette & Mobile (<= 1024px, <= 768px, <= 480px)
+ * ========================================================================== */
+.quotes-control-start,
+.quotes-control-center,
+.quotes-selection-bar,
+.odoo-sheet-header,
+.transimex-brand-row,
+.pricing-header-row,
+.modal-actions {
+  flex-wrap: wrap;
+}
+
+.odoo-sheet-header,
+.pricing-header-row {
+  gap: 8px 12px;
+}
+
+.transimex-brand-row {
+  gap: 10px 20px;
+}
+
+.modal-actions {
+  gap: 8px;
+}
+
+.pricing-actions-inline {
+  margin-left: auto;
+}
+
+@media (max-width: 1024px) {
+  .odoo-control-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .client-picker-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .client-picker-row > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 768px) {
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .odoo-sheet-container {
+    width: 100%;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 6px;
+  }
+
+  .odoo-sheet-header {
+    padding: 10px 12px;
+  }
+
+  .odoo-sheet-body {
+    padding: 12px 12px 18px;
+  }
+
+  .odoo-footer-actions {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .modal-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .odoo-control-strip,
+  .odoo-section-grid,
+  .odoo-checkbox-options-grid,
+  .client-picker-row,
+  .new-prospect-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .odoo-other-input-row {
+    flex-wrap: wrap;
+  }
+
+  .odoo-other-input-row .box-label {
+    white-space: normal;
+  }
+
+  .quotes-control-center .quotes-status-filter {
+    flex: 1 1 160px;
+    width: 100%;
+  }
+
+  .quotes-control-end {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 480px) {
+  .modal-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .compact-add-column .ml-auto {
+    margin-left: 0;
+    width: 100%;
+  }
+}

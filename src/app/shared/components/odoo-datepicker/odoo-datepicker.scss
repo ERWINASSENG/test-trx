@@ -4,7 +4,8 @@
   left: 0;
   z-index: 99999;
   width: 260px;
-  min-width: 260px;
+  min-width: 0;
+  max-width: calc(100vw - 1rem);
   background-color: #ffffff;
   border: 1px solid #bfd3ee;
   border-radius: 8px;

@@ -19,6 +19,7 @@
 
 .mail-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -36,6 +37,7 @@
 .mail-toolbar-left,
 .mail-toolbar-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
@@ -628,6 +630,19 @@
 
 /* Mobile (< 768px) : empilement liste <-> lecteur */
 @media (max-width: 767px) {
+  :host {
+    min-height: 0;
+  }
+
+  .mail-toolbar {
+    padding: 0.5rem 0.75rem;
+    gap: 0.5rem;
+  }
+
+  .mail-state-card {
+    padding: 1.5rem 1.15rem;
+  }
+
   .mail-grid {
     grid-template-columns: minmax(0, 1fr);
   }

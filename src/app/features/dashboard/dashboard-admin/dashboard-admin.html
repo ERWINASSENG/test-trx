@@ -1,9 +1,9 @@
 <div class="w-full min-h-full p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto" id="dashboard-admin-view">
   <!-- En-tête du Tableau de Bord Admin -->
-  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white dark:bg-[#0d1f3a] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="admin-header-card">
-    <div>
-      <div class="flex items-center gap-2">
-        <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-50" id="admin-header-title">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white dark:bg-[#0d1f3a] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="admin-header-card">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2">
+        <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-50" id="admin-header-title">
           Tableau de bord Administrateur
         </h1>
         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60" id="cashier-status-badge">
@@ -17,7 +17,7 @@
     </div>
 
     <!-- Filtre temporel global -->
-    <div class="flex items-center gap-1.5 p-1 bg-slate-100/80 dark:bg-black/20 rounded-xl border border-slate-200/60 dark:border-white/10 self-start md:self-auto" id="period-selector">
+    <div class="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/80 dark:bg-black/20 rounded-xl border border-slate-200/60 dark:border-white/10 self-start md:self-auto max-w-full" id="period-selector">
       <button
         type="button"
         id="period-btn-7d"
@@ -149,11 +149,11 @@
   </div>
 
   <!-- SECTION 1 : Graphique Principal Temporel (Flux & Tendance) -->
-  <div class="bg-white dark:bg-[#0d1f3a] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="chart-timeline-card">
+  <div class="bg-white dark:bg-[#0d1f3a] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="chart-timeline-card">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-100 dark:border-white/10 gap-3">
-      <div>
+      <div class="min-w-0">
         <div class="flex items-center gap-2">
-          <div class="w-2.5 h-2.5 rounded-full bg-emerald-500"></div>
+          <div class="w-2.5 h-2.5 shrink-0 rounded-full bg-emerald-500"></div>
           <h2 class="text-base font-bold text-slate-900 dark:text-slate-50" id="timeline-chart-title">
             Évolution Temporelle des Flux de Caisse (Entrées vs Sorties)
           </h2>
@@ -164,7 +164,7 @@
       </div>
 
       <!-- Légende graphique -->
-      <div class="flex items-center gap-4 text-xs font-semibold text-slate-700 dark:text-slate-300">
+      <div class="flex flex-wrap items-center gap-3 sm:gap-4 text-xs font-semibold text-slate-700 dark:text-slate-300">
         <div class="flex items-center gap-1.5">
           <span class="w-3 h-3 rounded-sm bg-emerald-500"></span>
           <span>Entrées (Recettes)</span>
@@ -188,9 +188,9 @@
         <div class="relative pt-6 pb-2" id="chart-bars-viewport">
           <!-- Infobulle dynamique au survol -->
           @if (hoveredChartPoint(); as hover) {
-            <div class="mb-3 p-2.5 bg-slate-900 dark:bg-slate-800 text-white text-xs rounded-xl shadow-lg border border-slate-700 flex items-center justify-between gap-4 transition-all" id="chart-tooltip-bar">
+            <div class="mb-3 p-2.5 bg-slate-900 dark:bg-slate-800 text-white text-xs rounded-xl shadow-lg border border-slate-700 flex flex-wrap items-center justify-between gap-2 sm:gap-4 transition-all" id="chart-tooltip-bar">
               <span class="font-bold text-slate-100">{{ hover.formattedDate }} ({{ hover.date }})</span>
-              <div class="flex items-center gap-3">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span class="text-emerald-400 font-semibold">+{{ formatCurrency(hover.income) }}</span>
                 <span class="text-rose-400 font-semibold">-{{ formatCurrency(hover.expense) }}</span>
                 <span class="text-slate-200 font-medium">Solde net : {{ formatCurrency(hover.income - hover.expense) }}</span>
@@ -199,40 +199,42 @@
           }
 
           <!-- Barres alignées -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-14 gap-2 items-end h-56 border-b border-slate-200 dark:border-white/10 pb-2">
-            @for (point of timelineChartData(); track point.date) {
-              <div
-                class="flex flex-col items-center h-full justify-end group cursor-pointer"
-                (mouseenter)="setHoveredPoint(point)"
-                (mouseleave)="setHoveredPoint(null)"
-              >
-                <!-- Colonne double barres -->
-                <div class="w-full flex items-end justify-center gap-1 h-44">
-                  <!-- Barre Entrée (Vert) -->
-                  <div class="w-1/2 max-w-[14px] bg-slate-100 dark:bg-white/10 rounded-t-sm relative flex items-end h-full">
-                    <div
-                      class="w-full bg-emerald-500 hover:bg-emerald-600 rounded-t-sm transition-all duration-300"
-                      [style.height.%]="point.incomeHeightPct"
-                      [title]="'Entrée: ' + formatCurrency(point.income)"
-                    ></div>
+          <div class="overflow-x-auto pb-2">
+            <div class="grid grid-flow-col auto-cols-[minmax(48px,1fr)] gap-2 items-end h-56 border-b border-slate-200 dark:border-white/10 pb-2">
+              @for (point of timelineChartData(); track point.date) {
+                <div
+                  class="flex flex-col items-center h-full justify-end group cursor-pointer"
+                  (mouseenter)="setHoveredPoint(point)"
+                  (mouseleave)="setHoveredPoint(null)"
+                >
+                  <!-- Colonne double barres -->
+                  <div class="w-full flex items-end justify-center gap-1 h-44">
+                    <!-- Barre Entrée (Vert) -->
+                    <div class="w-1/2 max-w-[14px] bg-slate-100 dark:bg-white/10 rounded-t-sm relative flex items-end h-full">
+                      <div
+                        class="w-full bg-emerald-500 hover:bg-emerald-600 rounded-t-sm transition-all duration-300"
+                        [style.height.%]="point.incomeHeightPct"
+                        [title]="'Entrée: ' + formatCurrency(point.income)"
+                      ></div>
+                    </div>
+
+                    <!-- Barre Sortie (Rouge) -->
+                    <div class="w-1/2 max-w-[14px] bg-slate-100 dark:bg-white/10 rounded-t-sm relative flex items-end h-full">
+                      <div
+                        class="w-full bg-rose-500 hover:bg-rose-600 rounded-t-sm transition-all duration-300"
+                        [style.height.%]="point.expenseHeightPct"
+                        [title]="'Sortie: ' + formatCurrency(point.expense)"
+                      ></div>
+                    </div>
                   </div>
 
-                  <!-- Barre Sortie (Rouge) -->
-                  <div class="w-1/2 max-w-[14px] bg-slate-100 dark:bg-white/10 rounded-t-sm relative flex items-end h-full">
-                    <div
-                      class="w-full bg-rose-500 hover:bg-rose-600 rounded-t-sm transition-all duration-300"
-                      [style.height.%]="point.expenseHeightPct"
-                      [title]="'Sortie: ' + formatCurrency(point.expense)"
-                    ></div>
-                  </div>
+                  <!-- Date sous la barre -->
+                  <span class="text-[10px] text-slate-600 dark:text-slate-400 mt-2 truncate w-full text-center group-hover:text-slate-900 dark:group-hover:text-white font-medium">
+                    {{ point.formattedDate }}
+                  </span>
                 </div>
-
-                <!-- Date sous la barre -->
-                <span class="text-[10px] text-slate-600 dark:text-slate-400 mt-2 truncate w-full text-center group-hover:text-slate-900 dark:group-hover:text-white font-medium">
-                  {{ point.formattedDate }}
-                </span>
-              </div>
-            }
+              }
+            </div>
           </div>
         </div>
       }
@@ -242,10 +244,10 @@
   <!-- SECTION 2 : Deux Graphiques Métier (Répartition des dépenses & Analyse par employé) -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <!-- GRAPHIQUE 2 : Répartition des dépenses par catégorie / type (Donut & Liste) -->
-    <div class="bg-white dark:bg-[#0d1f3a] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs flex flex-col justify-between" id="chart-category-card">
+    <div class="bg-white dark:bg-[#0d1f3a] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs flex flex-col justify-between" id="chart-category-card">
       <div>
-        <div class="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-white/10">
-          <div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-white/10">
+          <div class="min-w-0">
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-50" id="category-chart-title">
               Répartition des Dépenses par Type
             </h2>
@@ -253,7 +255,7 @@
               Ventilation analytique des postes de coûts décaissés
             </p>
           </div>
-          <span class="text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800/60">
+          <span class="shrink-0 text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800/60">
             Dépenses
           </span>
         </div>
@@ -267,13 +269,13 @@
             <div class="space-y-3.5">
               @for (cat of categoryBreakdown(); track cat.category) {
                 <div class="space-y-1.5" [id]="'category-stat-' + cat.category">
-                  <div class="flex items-center justify-between text-xs">
-                    <div class="flex items-center gap-2">
-                      <span class="w-2.5 h-2.5 rounded-full" [style.background-color]="cat.color"></span>
-                      <span class="font-medium text-slate-800 dark:text-slate-200">{{ cat.category }}</span>
-                      <span class="text-[11px] text-slate-500 dark:text-slate-400">({{ cat.count }} op.)</span>
+                  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="w-2.5 h-2.5 shrink-0 rounded-full" [style.background-color]="cat.color"></span>
+                      <span class="font-medium text-slate-800 dark:text-slate-200 truncate">{{ cat.category }}</span>
+                      <span class="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">({{ cat.count }} op.)</span>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 shrink-0">
                       <span class="font-semibold text-slate-900 dark:text-slate-100">{{ formatCurrency(cat.amount) }}</span>
                       <span class="text-xs font-bold text-slate-600 dark:text-slate-400 min-w-[32px] text-right">{{ cat.percentage }}%</span>
                     </div>
@@ -293,17 +295,17 @@
         </div>
       </div>
 
-      <div class="mt-6 pt-4 border-t border-slate-100 dark:border-white/10 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+      <div class="mt-6 pt-4 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
         <span>Catégories actives : <strong class="text-slate-900 dark:text-white">{{ categoryBreakdown().length }}</strong></span>
         <span class="text-emerald-600 dark:text-emerald-400 font-medium">Contrôle budgétaire actif</span>
       </div>
     </div>
 
     <!-- GRAPHIQUE 3 : Ventilation des flux par intervenant / collaborateur -->
-    <div class="bg-white dark:bg-[#0d1f3a] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs flex flex-col justify-between" id="chart-employee-card">
+    <div class="bg-white dark:bg-[#0d1f3a] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs flex flex-col justify-between" id="chart-employee-card">
       <div>
-        <div class="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-white/10">
-          <div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-white/10">
+          <div class="min-w-0">
             <h2 class="text-base font-bold text-slate-900 dark:text-slate-50" id="employee-chart-title">
               Top Décaissements par Intervenant
             </h2>
@@ -311,7 +313,7 @@
               Volumes engagés par employé ou bénéficiaire direct
             </p>
           </div>
-          <span class="text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800/60">
+          <span class="shrink-0 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800/60">
             Équipe
           </span>
         </div>
@@ -324,18 +326,18 @@
           } @else {
             <div class="space-y-4">
               @for (emp of employeeBreakdown(); track emp.name) {
-                <div class="p-3 bg-slate-50/70 dark:bg-black/20 rounded-xl border border-slate-200/60 dark:border-white/10 flex items-center justify-between gap-3 hover:bg-slate-100/60 dark:hover:bg-white/5 transition-colors">
-                  <div class="flex items-center gap-3">
-                    <div class="w-9 h-9 rounded-lg bg-white dark:bg-[#123c6d] border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-800 dark:text-slate-100 font-bold text-xs shadow-xs">
+                <div class="p-3 bg-slate-50/70 dark:bg-black/20 rounded-xl border border-slate-200/60 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-100/60 dark:hover:bg-white/5 transition-colors">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 shrink-0 rounded-lg bg-white dark:bg-[#123c6d] border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-800 dark:text-slate-100 font-bold text-xs shadow-xs">
                       {{ emp.name.substring(0, 2).toUpperCase() }}
                     </div>
-                    <div>
-                      <h4 class="text-xs font-bold text-slate-900 dark:text-slate-100">{{ emp.name }}</h4>
+                    <div class="min-w-0">
+                      <h4 class="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{{ emp.name }}</h4>
                       <p class="text-[11px] text-slate-600 dark:text-slate-300">{{ emp.transactionCount }} écriture(s) en caisse</p>
                     </div>
                   </div>
 
-                  <div class="text-right">
+                  <div class="text-right shrink-0 ml-auto">
                     <div class="text-xs font-bold text-rose-600 dark:text-rose-400">
                       -{{ formatCurrency(emp.totalExpense) }}
                     </div>
@@ -350,7 +352,7 @@
         </div>
       </div>
 
-      <div class="mt-6 pt-4 border-t border-slate-100 dark:border-white/10 flex items-center justify-between text-xs">
+      <div class="mt-6 pt-4 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
         <a routerLink="/caisse" class="text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 font-semibold inline-flex items-center gap-1" id="link-to-cashier">
           Ouvrir le module Caisse &rarr;
         </a>
@@ -360,9 +362,9 @@
   </div>
 
   <!-- SECTION 3 : Dernières Transactions de Caisse -->
-  <div class="bg-white dark:bg-[#0d1f3a] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="recent-cashier-card">
-    <div class="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-white/10 mb-4">
-      <div>
+  <div class="bg-white dark:bg-[#0d1f3a] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-xs" id="recent-cashier-card">
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-white/10 mb-4">
+      <div class="min-w-0">
         <h2 class="text-base font-bold text-slate-900 dark:text-slate-50">
           Dernières Écritures de Caisse
         </h2>
@@ -370,13 +372,13 @@
           Flux financiers récents passés en revue
         </p>
       </div>
-      <a routerLink="/caisse" class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
+      <a routerLink="/caisse" class="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
         Voir tout
       </a>
     </div>
 
     <div class="overflow-x-auto">
-      <table class="w-full text-left text-xs" id="recent-transactions-table">
+      <table class="w-full min-w-[540px] text-left text-xs" id="recent-transactions-table">
         <thead>
           <tr class="text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/10 font-semibold">
             <th class="pb-2 font-semibold">Date & Réf</th>
@@ -388,20 +390,20 @@
         <tbody class="divide-y divide-slate-100 dark:divide-white/5">
           @for (tx of recentTransactions(); track tx.id) {
             <tr class="hover:bg-slate-50/60 dark:hover:bg-white/5 transition-colors">
-              <td class="py-3">
-                <div class="font-medium text-slate-800 dark:text-slate-200">{{ tx.date }}</div>
+              <td class="py-3 pr-2">
+                <div class="font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">{{ tx.date }}</div>
                 <div class="text-[10px] text-slate-500 dark:text-slate-400">{{ tx.libelle }}</div>
               </td>
-              <td class="py-3 text-slate-800 dark:text-slate-200">
+              <td class="py-3 pr-2 text-slate-800 dark:text-slate-200">
                 <span class="font-medium">{{ tx.service || 'Opération' }}</span>
                 @if (tx.typeDescription) {
                   <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[320px]">{{ tx.typeDescription }}</p>
                 }
               </td>
-              <td class="py-3 text-slate-700 dark:text-slate-300 font-medium">
+              <td class="py-3 pr-2 text-slate-700 dark:text-slate-300 font-medium">
                 {{ tx.noDossier || getTransactionBeneficiary(tx) }}
               </td>
-              <td class="py-3 text-right font-bold" [class.text-emerald-600]="tx.category === 'entree' || tx.montant > 0" [class.dark:text-emerald-400]="tx.category === 'entree' || tx.montant > 0" [class.text-rose-600]="tx.category === 'sortie' || tx.montant < 0" [class.dark:text-rose-400]="tx.category === 'sortie' || tx.montant < 0">
+              <td class="py-3 text-right font-bold whitespace-nowrap" [class.text-emerald-600]="tx.category === 'entree' || tx.montant > 0" [class.dark:text-emerald-400]="tx.category === 'entree' || tx.montant > 0" [class.text-rose-600]="tx.category === 'sortie' || tx.montant < 0" [class.dark:text-rose-400]="tx.category === 'sortie' || tx.montant < 0">
                 {{ formatTransactionAmount(tx) }}
               </td>
             </tr>

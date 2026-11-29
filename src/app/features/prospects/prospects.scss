@@ -688,6 +688,7 @@ h1 {
 }
 
 .modal-actions {
+  flex-wrap: wrap;
   justify-content: flex-end;
   margin-top: 16px;
   padding-top: 12px;
@@ -909,5 +910,6 @@ h1 {
 
 @media (max-width: 640px) {
   .form-grid { grid-template-columns: 1fr; }
+  .modal-backdrop { padding: 12px; }
   .prospect-modal { padding: 16px; }
 }

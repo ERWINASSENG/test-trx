@@ -28,7 +28,7 @@
 
       <div controlPanelCenter class="w-full">
         @if (selectedCount() > 0) {
-          <div class="flex items-center gap-2" id="cashier-selection-bar">
+          <div class="flex flex-wrap items-center gap-2" id="cashier-selection-bar">
             <div class="inline-flex items-center gap-1.5 rounded border border-[#0b5ed7]/30 bg-[#0b5ed7]/10 px-3 py-1 text-xs font-semibold text-[#0b5ed7] dark:border-[#7cb3ff]/40 dark:bg-[#7cb3ff]/15 dark:text-[#a6ccff]">
               <span>{{ selectedCount() }} sélectionné(s)</span>
               <button
@@ -123,7 +123,7 @@
             </div>
           </div>
         } @else {
-          <div class="relative flex w-full min-w-[280px] items-center sm:min-w-[520px] lg:min-w-[640px]" id="cashier-filter-dropdown-container">
+          <div class="relative flex w-full min-w-0 items-center" id="cashier-filter-dropdown-container">
             <div class="flex w-full flex-wrap items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-0.5 text-xs transition focus-within:border-[#0b5ed7] dark:border-white/10 dark:bg-[#0d1f3a] dark:focus-within:border-[#7cb3ff]">
               <mat-icon aria-hidden="true" class="!h-4 !w-4 !text-[15px] shrink-0 text-slate-400">search</mat-icon>
 
@@ -185,7 +185,7 @@
                 maxlength="100"
                 placeholder="Rechercher par pièce, libellé, dossier, partenaire…"
                 aria-label="Rechercher dans les opérations de caisse"
-                class="h-6 w-full min-w-[220px] flex-1 bg-transparent text-xs text-slate-900 outline-none placeholder:text-slate-400 sm:min-w-[360px] lg:min-w-[440px] dark:text-white"
+                class="h-6 w-full min-w-[120px] flex-1 bg-transparent text-xs text-slate-900 outline-none placeholder:text-slate-400 dark:text-white"
                 id="cashier-control-search"
                 name="search" />
 
@@ -221,7 +221,7 @@
 
             @if (isFilterDropdownOpen()) {
               <div
-                class="absolute right-0 top-full z-50 mt-1.5 w-80 rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 shadow-2xl dark:border-white/10 dark:bg-[#212529] dark:text-slate-200"
+                class="absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-1.5rem)] max-h-[75vh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 shadow-2xl dark:border-white/10 dark:bg-[#212529] dark:text-slate-200"
                 role="menu"
                 aria-label="Filtres des opérations de caisse"
                 id="cashier-filter-dropdown-menu">

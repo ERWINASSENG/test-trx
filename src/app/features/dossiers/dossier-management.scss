@@ -311,7 +311,7 @@ h1 {
 .field-hint { color: var(--dossiers-secondary); font-size: 10px; font-weight: 400; }
 .field-error { font-size: 10px; font-weight: 500; }
 .prospect-search { min-width: 0; }
-.modal-actions { justify-content: flex-end; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--dossiers-border); }
+.modal-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--dossiers-border); }
 :where(button, input, select, textarea):focus-visible { outline: 2px solid var(--dossiers-accent); outline-offset: 2px; }
 
 :host-context(html.dark) .dossiers-page,
@@ -342,6 +342,7 @@ h1 {
   .dossiers-page { padding-bottom: 24px; }
   .form-grid { grid-template-columns: 1fr; }
   .field-wide { grid-column: auto; }
+  .modal-backdrop { padding: 12px; }
   .dossier-modal { padding: 15px; }
   .pagination > span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 }
