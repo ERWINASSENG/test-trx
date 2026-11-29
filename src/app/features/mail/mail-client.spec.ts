@@ -434,4 +434,112 @@ describe('MailClientComponent', () => {
     expect(mockMailService.loadMessages).toHaveBeenCalledWith('INBOX', 1, 25, '', { silent: true });
     fixture.destroy();
   });
+
+  it('affiche les pièces jointes Word, PDF, Excel, PowerPoint en cartes colorées avec anti-spoofing et téléchargement au clic', async () => {
+    const detailWithAttachments: MailDetailDto = {
+      ref: 'SU5CT1g:12:91',
+      folder: 'INBOX',
+      uid: 91,
+      uidValidity: 12,
+      messageId: '<msg-91@example.com>',
+      subject: 'Fwd: Cameroon Urgent RFQ',
+      from: { name: 'Cyrile Saba', address: 'sabacyrile@gmail.com' },
+      to: [{ name: 'Erwin', address: 'erwinalberic@transimex-cm.com' }],
+      cc: [],
+      replyTo: [],
+      date: '2026-11-28T10:06:00.000Z',
+      snippet: 'Documents RFQ',
+      isRead: true,
+      isFlagged: false,
+      hasAttachments: true,
+      sizeBytes: 620_000,
+      inReplyTo: null,
+      references: [],
+      textBody: 'Ci-joint les documents.',
+      sanitizedHtml: '<p>Ci-joint les documents.</p>',
+      hasBlockedRemoteImages: false,
+      blockedRemoteImagesCount: 0,
+      attachments: [
+        {
+          id: '91-p2',
+          filename: 'REMANT AFRICA LOGISTICS - DLA-45332.0.doc',
+          contentType: 'application/msword',
+          sizeBytes: 266 * 1024,
+          contentId: null,
+          isInline: false,
+        },
+        {
+          id: '91-p3',
+          filename: 'REMANT AFRICA LOGISTICS - DLA-45332.0.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 263 * 1024,
+          contentId: null,
+          isInline: false,
+        },
+        {
+          id: '91-p4',
+          filename: 'Synthèse DLA-45332.0.xlsx',
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          sizeBytes: 58 * 1024,
+          contentId: null,
+          isInline: false,
+        },
+        {
+          id: '91-p5',
+          filename: 'Offre.pptx',
+          contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          sizeBytes: 1_500_000,
+          contentId: null,
+          isInline: false,
+        },
+        {
+          id: '91-p6',
+          filename: 'piege.pdf.exe',
+          contentType: 'application/pdf',
+          sizeBytes: 4096,
+          contentId: null,
+          isInline: false,
+        },
+      ],
+      linkedQuoteId: null,
+    };
+
+    mockMailService.selectedMessageRef.set(detailWithAttachments.ref);
+    mockMailService.selectedMessage.set(detailWithAttachments);
+
+    const fixture = TestBed.createComponent(MailClientComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const cards = Array.from(el.querySelectorAll('.mail-attachment-card')) as HTMLButtonElement[];
+    expect(cards).toHaveLength(5);
+
+    expect(cards[0].getAttribute('data-kind')).toBe('word');
+    expect(cards[0].querySelector('.mail-doc-badge')?.textContent?.trim()).toBe('W');
+    expect(cards[0].querySelector('.mail-attachment-size')?.textContent?.trim()).toBe('266 Ko');
+
+    expect(cards[1].getAttribute('data-kind')).toBe('pdf');
+    expect(cards[1].querySelector('.mail-doc-badge')?.textContent?.trim()).toBe('PDF');
+    expect(cards[1].querySelector('.mail-attachment-size')?.textContent?.trim()).toBe('263 Ko');
+
+    expect(cards[2].getAttribute('data-kind')).toBe('excel');
+    expect(cards[2].querySelector('.mail-doc-badge')?.textContent?.trim()).toBe('X');
+    expect(cards[2].querySelector('.mail-attachment-size')?.textContent?.trim()).toBe('58 Ko');
+
+    expect(cards[3].getAttribute('data-kind')).toBe('powerpoint');
+    expect(cards[3].querySelector('.mail-doc-badge')?.textContent?.trim()).toBe('P');
+
+    // Anti-spoofing : .pdf.exe reste en type générique 'file' (jamais 'pdf')
+    expect(cards[4].getAttribute('data-kind')).toBe('file');
+    expect(cards[4].querySelector('.mail-doc-badge')?.textContent?.trim()).toBe('DOC');
+
+    cards[1].click();
+    expect(mockMailService.downloadAttachment).toHaveBeenCalledWith(
+      'SU5CT1g:12:91',
+      '91-p3',
+      'REMANT AFRICA LOGISTICS - DLA-45332.0.pdf'
+    );
+  });
 });

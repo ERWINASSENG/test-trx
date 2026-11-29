@@ -33,6 +33,47 @@ import { MailComposerComponent } from './mail-composer/mail-composer';
 const AUTO_SYNC_INTERVAL_MS = 30_000;
 const FOCUS_SYNC_COOLDOWN_MS = 5_000;
 
+export type AttachmentVisualKind =
+  | 'word'
+  | 'pdf'
+  | 'excel'
+  | 'powerpoint'
+  | 'image'
+  | 'archive'
+  | 'file';
+
+export interface AttachmentVisualMeta {
+  kind: AttachmentVisualKind;
+  badge: string;
+  label: string;
+}
+
+const DANGEROUS_ATTACHMENT_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.svg',
+  '.svgz',
+  '.xml',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.exe',
+  '.dll',
+  '.bat',
+  '.cmd',
+  '.ps1',
+  '.sh',
+  '.vbs',
+  '.msi',
+  '.scr',
+  '.com',
+  '.pif',
+  '.hta',
+  '.jar',
+  '.php',
+]);
+
 @Component({
   selector: 'app-mail-client',
   imports: [DatePipe, RouterLink, MatIconModule, MailComposerComponent],
@@ -861,9 +902,72 @@ export class MailClientComponent implements OnInit, OnDestroy {
       .join(', ');
   }
 
+  public getAttachmentVisual(att: MailAttachmentMetaDto): AttachmentVisualMeta {
+    const filename = (att.filename || '').trim().toLowerCase();
+    const dotIdx = filename.lastIndexOf('.');
+    const ext = dotIdx !== -1 ? filename.slice(dotIdx) : '';
+    const mime = (att.contentType || '').toLowerCase().split(';')[0].trim();
+
+    // Anti-spoofing visuel (S9) : ne jamais déguiser une extension exécutable/HTML en document Office/PDF
+    if (ext && DANGEROUS_ATTACHMENT_EXTENSIONS.has(ext)) {
+      return { kind: 'file', badge: 'DOC', label: 'Fichier' };
+    }
+
+    if (ext === '.pdf' || mime === 'application/pdf') {
+      return { kind: 'pdf', badge: 'PDF', label: 'Document PDF' };
+    }
+
+    if (
+      ext === '.doc' ||
+      ext === '.docx' ||
+      ext === '.rtf' ||
+      ext === '.odt' ||
+      mime === 'application/msword' ||
+      mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    ) {
+      return { kind: 'word', badge: 'W', label: 'Document Word' };
+    }
+
+    if (
+      ext === '.xls' ||
+      ext === '.xlsx' ||
+      ext === '.xlsm' ||
+      ext === '.csv' ||
+      ext === '.ods' ||
+      mime === 'application/vnd.ms-excel' ||
+      mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      mime === 'text/csv'
+    ) {
+      return { kind: 'excel', badge: 'X', label: 'Feuille Excel' };
+    }
+
+    if (
+      ext === '.ppt' ||
+      ext === '.pptx' ||
+      ext === '.odp' ||
+      mime === 'application/vnd.ms-powerpoint' ||
+      mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    ) {
+      return { kind: 'powerpoint', badge: 'P', label: 'Présentation PowerPoint' };
+    }
+
+    if (
+      ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'].includes(ext) ||
+      (mime.startsWith('image/') && mime !== 'image/svg+xml')
+    ) {
+      return { kind: 'image', badge: 'IMG', label: 'Image' };
+    }
+
+    if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext) || mime === 'application/zip') {
+      return { kind: 'archive', badge: 'ZIP', label: 'Archive' };
+    }
+
+    return { kind: 'file', badge: 'DOC', label: 'Fichier' };
+  }
+
   public formatFileSize(bytes: number): string {
-    if (!bytes || bytes < 1024) return `${Math.max(0, bytes)} o`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+    if (!bytes || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} o`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+    return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
   }
 }

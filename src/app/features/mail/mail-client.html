@@ -512,24 +512,42 @@
             </dl>
 
             @if (detail.attachments.length > 0) {
-              <div class="mail-attachments-bar" aria-label="Pièces jointes">
-                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Pièces jointes ({{ detail.attachments.length }}) :
-                </span>
-                @for (att of detail.attachments; track att.id) {
-                  <button
-                    type="button"
-                    class="mail-attachment-chip min-w-0 max-w-full cursor-pointer hover:border-[#0b5ed7] hover:text-[#0b5ed7] dark:hover:text-[#93c5fd] transition disabled:opacity-50"
-                    [disabled]="downloadingAttachmentId() === att.id"
-                    (click)="onDownloadAttachment(detail, att)"
-                    [title]="'Télécharger ' + att.filename + ' (' + att.contentType + ')'">
-                    <mat-icon aria-hidden="true" class="!text-[14px] !w-3.5 !h-3.5 shrink-0">
-                      {{ downloadingAttachmentId() === att.id ? 'hourglass_top' : 'download' }}
-                    </mat-icon>
-                    <span class="min-w-0 truncate max-w-[140px] sm:max-w-[180px]">{{ att.filename }}</span>
-                    <span class="text-slate-400 shrink-0">({{ formatFileSize(att.sizeBytes) }})</span>
-                  </button>
-                }
+              <div class="mail-attachments-bar" aria-label="Pièces jointes" id="mail-attachments-bar">
+                <div class="mail-attachments-grid">
+                  @for (att of detail.attachments; track att.id) {
+                    @let visual = getAttachmentVisual(att);
+                    <button
+                      type="button"
+                      class="mail-attachment-card"
+                      [attr.data-kind]="visual.kind"
+                      [disabled]="downloadingAttachmentId() === att.id"
+                      (click)="onDownloadAttachment(detail, att)"
+                      [title]="'Télécharger ' + att.filename + ' (' + formatFileSize(att.sizeBytes) + ')'"
+                      [attr.aria-label]="'Télécharger ' + att.filename + ', ' + visual.label + ', ' + formatFileSize(att.sizeBytes)">
+                      <span
+                        class="mail-attachment-doc-icon"
+                        [class]="'mail-attachment-doc-icon is-' + visual.kind"
+                        aria-hidden="true">
+                        <span class="mail-doc-sheet">
+                          <span class="mail-doc-fold"></span>
+                          <span class="mail-doc-lines"></span>
+                        </span>
+                        <span class="mail-doc-badge">{{ visual.badge }}</span>
+                      </span>
+
+                      <span class="mail-attachment-info">
+                        <span class="mail-attachment-name">{{ att.filename }}</span>
+                        <span class="mail-attachment-size">{{ formatFileSize(att.sizeBytes) }}</span>
+                      </span>
+
+                      <span class="mail-attachment-action" aria-hidden="true">
+                        <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">
+                          {{ downloadingAttachmentId() === att.id ? 'hourglass_top' : 'download' }}
+                        </mat-icon>
+                      </span>
+                    </button>
+                  }
+                </div>
               </div>
             }
 
