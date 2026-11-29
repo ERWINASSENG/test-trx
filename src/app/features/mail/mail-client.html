@@ -38,34 +38,6 @@
           <span>Nouveau message</span>
         </button>
       }
-
-      @if (canReadMail() && mailService.isMailboxConnected()) {
-        <button
-          type="button"
-          class="mail-action-btn"
-          (click)="onRefresh()"
-          [disabled]="mailService.isLoadingFolders() || mailService.isLoadingMessages()"
-          id="mail-refresh-btn">
-          <mat-icon
-            aria-hidden="true"
-            class="!text-[17px] !w-[17px] !h-[17px]"
-            [class.animate-spin]="mailService.isLoadingFolders() || mailService.isLoadingMessages()">
-            refresh
-          </mat-icon>
-          <span class="hidden sm:inline">Actualiser</span>
-        </button>
-      }
-
-      @if (canConnectMail()) {
-        <a
-          routerLink="/profile"
-          class="mail-secondary-link"
-          title="Gérer la connexion de votre boîte mail"
-          id="mail-profile-settings-link">
-          <mat-icon aria-hidden="true" class="!text-[16px] !w-4 !h-4">tune</mat-icon>
-          <span class="hidden sm:inline">Ma boîte</span>
-        </a>
-      }
     </div>
   </header>
 
@@ -481,14 +453,6 @@
                     </span>
                   </button>
                 }
-
-                <button
-                  type="button"
-                  class="mail-toggle-btn"
-                  (click)="togglePlainTextView()"
-                  id="mail-toggle-plain-text-btn">
-                  {{ showPlainText() ? 'Vue HTML' : 'Texte brut' }}
-                </button>
               </div>
             </div>
 

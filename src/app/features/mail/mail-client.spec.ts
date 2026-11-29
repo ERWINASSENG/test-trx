@@ -217,7 +217,7 @@ describe('MailClientComponent', () => {
     expect(mockMailService.loadMessageDetail).toHaveBeenCalledWith('SU5CT1g:12:42', true);
   });
 
-  it('permet de basculer entre la vue HTML isolée et la vue texte brut', async () => {
+  it('n’affiche plus le bouton Texte brut et rend directement la vue HTML isolée', async () => {
     const detail: MailDetailDto = {
       ref: 'SU5CT1g:12:99',
       folder: 'INBOX',
@@ -252,15 +252,9 @@ describe('MailClientComponent', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    const toggleBtn = el.querySelector('#mail-toggle-plain-text-btn') as HTMLButtonElement | null;
-    expect(toggleBtn).not.toBeNull();
-
-    toggleBtn?.click();
-    fixture.detectChanges();
-
-    const pre = el.querySelector('#mail-detail-plain-text');
-    expect(pre?.textContent).toContain('Texte brut de suivi');
-    expect(el.querySelector('#mail-detail-iframe')).toBeNull();
+    expect(el.querySelector('#mail-toggle-plain-text-btn')).toBeNull();
+    expect(el.querySelector('#mail-detail-iframe')).not.toBeNull();
+    expect(el.querySelector('#mail-detail-plain-text')).toBeNull();
   });
 
   it('déclenche la recherche serveur IMAP et les actions de flags / cotation selon les permissions', async () => {
@@ -362,5 +356,82 @@ describe('MailClientComponent', () => {
     });
     await fixture.componentInstance.onSelectMessage(readDetail);
     expect(mockMailService.updateFlags).not.toHaveBeenCalled();
+  });
+
+  it('n’affiche plus le bouton Actualiser et synchronise silencieusement toutes les 30s (avec pause onglet masqué et arrêt au destroy)', async () => {
+    vi.useFakeTimers();
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    let currentVisibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => currentVisibility,
+    });
+
+    try {
+      const fixture = TestBed.createComponent(MailClientComponent);
+      fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('#mail-refresh-btn')).toBeNull();
+
+      mockMailService.loadFolders.mockClear();
+      mockMailService.loadMessages.mockClear();
+
+      // Après 30 secondes (onglet visible) : rafraîchissement silencieux dossiers + messages
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(mockMailService.loadFolders).toHaveBeenCalledTimes(1);
+      expect(mockMailService.loadFolders).toHaveBeenCalledWith({ silent: true });
+      expect(mockMailService.loadMessages).toHaveBeenCalledWith('INBOX', 1, 25, '', { silent: true });
+
+      // Onglet masqué : aucun appel au cycle suivant
+      mockMailService.loadFolders.mockClear();
+      mockMailService.loadMessages.mockClear();
+      currentVisibility = 'hidden';
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(mockMailService.loadFolders).not.toHaveBeenCalled();
+      expect(mockMailService.loadMessages).not.toHaveBeenCalled();
+
+      // Après destruction du composant : timer nettoyé même si onglet redevient visible
+      currentVisibility = 'visible';
+      fixture.destroy();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mockMailService.loadFolders).not.toHaveBeenCalled();
+      expect(mockMailService.loadMessages).not.toHaveBeenCalled();
+    } finally {
+      if (visibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+      } else {
+        delete (document as unknown as Record<string, unknown>)['visibilityState'];
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it('déclenche un rafraîchissement silencieux immédiat après l’envoi d’un email', async () => {
+    grantedPermissions.add('mail.send');
+    const fixture = TestBed.createComponent(MailClientComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    mockMailService.loadFolders.mockClear();
+    mockMailService.loadMessages.mockClear();
+
+    await fixture.componentInstance.onSendMail({
+      to: ['erwinalberic@transimex-cm.com'],
+      cc: [],
+      bcc: [],
+      subject: 'Test réception directe',
+      textBody: 'Bonjour',
+      inReplyTo: null,
+      references: [],
+    });
+    await fixture.whenStable();
+
+    expect(mockMailService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mockMailService.loadFolders).toHaveBeenCalledWith({ silent: true });
+    expect(mockMailService.loadMessages).toHaveBeenCalledWith('INBOX', 1, 25, '', { silent: true });
+    fixture.destroy();
   });
 });

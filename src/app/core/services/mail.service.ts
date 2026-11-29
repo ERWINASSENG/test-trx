@@ -29,6 +29,10 @@ export interface MailReadApiResult<T> {
   clientName?: string | null;
 }
 
+export interface MailLoadOptions {
+  silent?: boolean;
+}
+
 const KNOWN_ERROR_CODES = new Set<MailErrorCode>([
   'MAILBOX_NOT_CONNECTED',
   'MAIL_SERVER_NOT_CONFIGURED',
@@ -116,27 +120,38 @@ export class MailService {
     });
   }
 
-  public async loadFolders(): Promise<MailReadApiResult<MailFoldersResponse>> {
-    this._isLoadingFolders.set(true);
-    this._errorCode.set(null);
-    this._errorMessage.set(null);
+  public async loadFolders(
+    options?: MailLoadOptions
+  ): Promise<MailReadApiResult<MailFoldersResponse>> {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      this._isLoadingFolders.set(true);
+      this._errorCode.set(null);
+      this._errorMessage.set(null);
+    }
     try {
       const res = await this.get<MailFoldersResponse>('/api/mail/folders');
       if (res.success && res.data) {
         this._mailboxEmail.set(res.data.mailboxEmail || null);
         this._folders.set(Array.isArray(res.data.folders) ? res.data.folders : []);
         this._isMailboxConnected.set(true);
+        if (silent) {
+          this._errorCode.set(null);
+          this._errorMessage.set(null);
+        }
 
         const inbox = res.data.folders.find((f) => f.specialUse === 'inbox');
         if (inbox) {
           this._unreadCount.set(inbox.unreadMessages);
         }
-      } else {
+      } else if (!silent || this.isBlockingMailboxError(res.code)) {
         this.applyError(res.code, res.error);
       }
       return res;
     } finally {
-      this._isLoadingFolders.set(false);
+      if (!silent) {
+        this._isLoadingFolders.set(false);
+      }
     }
   }
 
@@ -144,16 +159,20 @@ export class MailService {
     folder = this._selectedFolder(),
     page = 1,
     limit = this._limit(),
-    query = this._searchQuery()
+    query = this._searchQuery(),
+    options?: MailLoadOptions
   ): Promise<MailReadApiResult<MailMessagesPageResponse>> {
+    const silent = Boolean(options?.silent);
     const seq = ++this.messagesRequestSeq;
     const trimmedQuery = query.trim();
-    this._selectedFolder.set(folder);
-    this._searchQuery.set(trimmedQuery);
-    this._page.set(page);
-    this._isLoadingMessages.set(true);
-    this._errorCode.set(null);
-    this._errorMessage.set(null);
+    if (!silent) {
+      this._selectedFolder.set(folder);
+      this._searchQuery.set(trimmedQuery);
+      this._page.set(page);
+      this._isLoadingMessages.set(true);
+      this._errorCode.set(null);
+      this._errorMessage.set(null);
+    }
 
     try {
       const params = new URLSearchParams({
@@ -176,15 +195,21 @@ export class MailService {
         this._totalMessages.set(res.data.total);
         this._hasNextPage.set(Boolean(res.data.hasNextPage));
         this._isMailboxConnected.set(true);
-      } else {
+        if (silent) {
+          this._errorCode.set(null);
+          this._errorMessage.set(null);
+        }
+      } else if (!silent) {
         this._messages.set([]);
         this._totalMessages.set(0);
         this._hasNextPage.set(false);
         this.applyError(res.code, res.error);
+      } else if (this.isBlockingMailboxError(res.code)) {
+        this.applyError(res.code, res.error);
       }
       return res;
     } finally {
-      if (seq === this.messagesRequestSeq) {
+      if (!silent && seq === this.messagesRequestSeq) {
         this._isLoadingMessages.set(false);
       }
     }
@@ -519,6 +544,14 @@ export class MailService {
         }
         return { ...folder, unreadMessages: nextUnread };
       })
+    );
+  }
+
+  private isBlockingMailboxError(code: MailErrorCode | undefined): boolean {
+    return (
+      code === 'MAILBOX_AUTH_FAILED' ||
+      code === 'MAILBOX_NOT_CONNECTED' ||
+      code === 'MAIL_SERVER_NOT_CONFIGURED'
     );
   }
 

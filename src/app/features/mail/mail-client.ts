@@ -1,8 +1,10 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, isPlatformBrowser } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  OnDestroy,
   OnInit,
+  PLATFORM_ID,
   computed,
   inject,
   signal,
@@ -28,20 +30,32 @@ import { ProspectService } from '../../core/services/prospect.service';
 import { QuoteService } from '../../core/services/quote.service';
 import { MailComposerComponent } from './mail-composer/mail-composer';
 
+const AUTO_SYNC_INTERVAL_MS = 30_000;
+const FOCUS_SYNC_COOLDOWN_MS = 5_000;
+
 @Component({
   selector: 'app-mail-client',
   imports: [DatePipe, RouterLink, MatIconModule, MailComposerComponent],
   templateUrl: './mail-client.html',
   styleUrl: './mail-client.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:visibilitychange)': 'onVisibilityOrFocusSync()',
+    '(window:focus)': 'onVisibilityOrFocusSync()',
+  },
 })
-export class MailClientComponent implements OnInit {
+export class MailClientComponent implements OnInit, OnDestroy {
+  private readonly platformId = inject(PLATFORM_ID);
   private readonly router = inject(Router);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly quoteService = inject(QuoteService, { optional: true });
   private readonly prospectService = inject(ProspectService, { optional: true });
   public readonly mailService = inject(MailService);
   public readonly accessControl = inject(AccessControlService);
+
+  private autoSyncTimer: ReturnType<typeof setInterval> | null = null;
+  private isAutoSyncRunning = false;
+  private lastAutoSyncAtMs = 0;
 
   public readonly remoteImagesAllowed = signal<boolean>(false);
   public readonly showPlainText = signal<boolean>(false);
@@ -170,14 +184,20 @@ export class MailClientComponent implements OnInit {
     void this.initializeMailbox();
   }
 
+  public ngOnDestroy(): void {
+    this.stopAutoSync();
+  }
+
   public async initializeMailbox(): Promise<void> {
     await this.accessControl.loadMyPermissions();
     if (!this.canReadMail()) {
+      this.stopAutoSync();
       return;
     }
 
     const folderRes = await this.mailService.loadFolders();
     if (!folderRes.success || !folderRes.data) {
+      this.stopAutoSync();
       return;
     }
 
@@ -186,6 +206,76 @@ export class MailClientComponent implements OnInit {
       folderRes.data.folders[0];
     const targetFolder = inbox?.path || 'INBOX';
     await this.mailService.loadMessages(targetFolder, 1);
+    this.lastAutoSyncAtMs = Date.now();
+    this.startAutoSync();
+  }
+
+  private startAutoSync(): void {
+    if (!isPlatformBrowser(this.platformId) || this.autoSyncTimer !== null || !this.canReadMail()) {
+      return;
+    }
+    this.autoSyncTimer = setInterval(() => {
+      void this.runSilentSync(false);
+    }, AUTO_SYNC_INTERVAL_MS);
+  }
+
+  private stopAutoSync(): void {
+    if (this.autoSyncTimer !== null) {
+      clearInterval(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+    }
+  }
+
+  public onVisibilityOrFocusSync(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (Date.now() - this.lastAutoSyncAtMs < FOCUS_SYNC_COOLDOWN_MS) return;
+    void this.runSilentSync(false);
+  }
+
+  public async runSilentSync(force = false): Promise<void> {
+    if (!this.canReadMail() || this.isMailboxMissing() || this.isAuthExpired()) {
+      this.stopAutoSync();
+      return;
+    }
+    if (!this.mailService.isMailboxConnected()) {
+      return;
+    }
+    if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return;
+    }
+    if (
+      this.isAutoSyncRunning ||
+      this.mailService.isLoadingFolders() ||
+      this.mailService.isLoadingMessages() ||
+      this.mailService.isMutating() ||
+      this.mailService.isSending()
+    ) {
+      return;
+    }
+
+    this.isAutoSyncRunning = true;
+    try {
+      const currentFolder = this.mailService.selectedFolder();
+      const currentPage = this.mailService.page();
+      const currentLimit = this.mailService.limit();
+      const currentQuery = this.mailService.searchQuery();
+      const foldersRes = await this.mailService.loadFolders({ silent: true });
+      if (foldersRes.success) {
+        await this.mailService.loadMessages(
+          currentFolder,
+          currentPage,
+          currentLimit,
+          currentQuery,
+          { silent: true }
+        );
+      } else if (this.isMailboxMissing() || this.isAuthExpired()) {
+        this.stopAutoSync();
+      }
+      this.lastAutoSyncAtMs = Date.now();
+    } finally {
+      this.isAutoSyncRunning = false;
+    }
   }
 
   public async onSelectFolder(folder: MailFolderDto): Promise<void> {
@@ -243,6 +333,8 @@ export class MailClientComponent implements OnInit {
         this.mailService.limit(),
         currentQuery
       );
+      this.lastAutoSyncAtMs = Date.now();
+      this.startAutoSync();
     }
   }
 
@@ -649,9 +741,7 @@ export class MailClientComponent implements OnInit {
       `Demande transférée à ${res.data.assignment.assignedToName} avec suivi d’ouverture (aucune cotation créée automatiquement).`
     );
 
-    if (this.activeFolderMeta()?.specialUse === 'sent') {
-      await this.mailService.loadMessages(this.mailService.selectedFolder(), 1);
-    }
+    void this.runSilentSync(true);
   }
 
   public onCloseComposer(): void {
@@ -678,9 +768,7 @@ export class MailClientComponent implements OnInit {
         : 'Message envoyé avec succès.'
     );
 
-    if (this.activeFolderMeta()?.specialUse === 'sent') {
-      await this.mailService.loadMessages(this.mailService.selectedFolder(), 1);
-    }
+    void this.runSilentSync(true);
   }
 
   private buildQuotedReplyBody(detail: MailDetailDto, isForward: boolean): string {

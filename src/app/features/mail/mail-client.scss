@@ -605,6 +605,13 @@
   }
 }
 
+/* Grand écran (>= 1024px) : la colonne dossiers est fixe, masquer le bouton menu mobile */
+@media (min-width: 1024px) {
+  #mail-mobile-folders-btn {
+    display: none;
+  }
+}
+
 /* Tablette (< 1024px) : tiroir dossiers repliable */
 @media (max-width: 1023px) {
   .mail-grid {
