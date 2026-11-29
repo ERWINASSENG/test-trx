@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { writeAuditLog } from './audit-log';
 import { getSupabaseAdmin } from './auth';
-import { mailProvider } from './mail-imap';
+import { mailProvider, parseMailAttachmentId } from './mail-imap';
 import {
   findExistingClientByEmail,
   findMailAssignmentForQuoteCreation,
@@ -347,7 +347,7 @@ export const downloadMailAttachmentHandler = async (
   const attachmentId =
     typeof req.params['attachmentId'] === 'string' ? req.params['attachmentId'].trim() : '';
 
-  if (!parsedRef || !/^\d{1,12}-\d{1,4}$/.test(attachmentId)) {
+  if (!parsedRef || !parseMailAttachmentId(attachmentId, parsedRef.uid)) {
     res.status(400).json({ error: 'Référence de pièce jointe invalide.' });
     return;
   }

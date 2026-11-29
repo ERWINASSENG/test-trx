@@ -16,10 +16,13 @@ import {
 } from './mail-read.handlers';
 import { escapeHtmlText, plainTextToSafeHtml } from './mail-sanitize';
 import {
+  MAX_SMTP_ATTACHMENTS,
   MAX_SMTP_HTML_BODY_LENGTH,
   MAX_SMTP_SUBJECT_LENGTH,
   MAX_SMTP_TEXT_BODY_LENGTH,
+  MAX_SMTP_TOTAL_ATTACHMENTS_BYTES,
   sendMailViaSmtp,
+  type SmtpAttachment,
 } from './mail-smtp';
 import { loadGlobalMailSettings } from './mail-sync';
 
@@ -670,6 +673,33 @@ export const forwardAssignMailHandler = async (
     : '';
   const displayName = String(managerAccount.display_name || '').trim() || profileFullName || null;
 
+  // Récupération bornée des pièces jointes du mail source pour les transmettre au commercial
+  const forwardedAttachments: SmtpAttachment[] = [];
+  let forwardedAttachmentsBytes = 0;
+  for (const attMeta of (detail.attachments || []).slice(0, MAX_SMTP_ATTACHMENTS)) {
+    if (forwardedAttachmentsBytes >= MAX_SMTP_TOTAL_ATTACHMENTS_BYTES) break;
+    try {
+      const downloaded = await mailProvider.getAttachment(resolved.ctx, {
+        folder: parsedRef.folder,
+        uidValidity: parsedRef.uidValidity,
+        uid: parsedRef.uid,
+        attachmentId: attMeta.id,
+      });
+      if (!downloaded || downloaded === 'TOO_LARGE') continue;
+      if (forwardedAttachmentsBytes + downloaded.content.length > MAX_SMTP_TOTAL_ATTACHMENTS_BYTES) {
+        continue;
+      }
+      forwardedAttachments.push({
+        filename: downloaded.filename || attMeta.filename,
+        contentType: downloaded.contentType || attMeta.contentType,
+        content: downloaded.content,
+      });
+      forwardedAttachmentsBytes += downloaded.content.length;
+    } catch {
+      // Ne bloque pas le transfert si une pièce jointe individuelle est illisible
+    }
+  }
+
   let sendResult;
   try {
     sendResult = await sendMailViaSmtp(
@@ -694,6 +724,7 @@ export const forwardAssignMailHandler = async (
         subject: fwdSubject,
         textBody,
         htmlBody,
+        ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
         inReplyTo: null,
         references: [],
         totalRecipients: 1,

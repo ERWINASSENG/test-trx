@@ -25,9 +25,288 @@ import { withMailboxLock } from './mail-sync';
 
 const MAX_PAGE_LIMIT = 50;
 const MAX_SEARCH_RESULTS = 50;
-const MAX_DETAIL_SOURCE_BYTES = 5 * 1024 * 1024; // 5 Mo max par message consulté
-const MAX_ATTACHMENT_SOURCE_BYTES = 10 * 1024 * 1024; // 10 Mo max pour extraire une pièce jointe
+const MAX_DETAIL_SOURCE_BYTES = 5 * 1024 * 1024; // 5 Mo max pour le corps HTML/texte
+const MAX_ATTACHMENT_SOURCE_BYTES = 10 * 1024 * 1024; // 10 Mo max pour le fallback legacy par index
 const MAX_ATTACHMENT_DOWNLOAD_BYTES = 4 * 1024 * 1024; // 4 Mo max en réponse directe Vercel
+const MAX_STRUCTURE_DEPTH = 16;
+const MAX_ATTACHMENTS_PER_MESSAGE = 50;
+
+export const MAIL_ATTACHMENT_ID_PATTERN =
+  /^(\d{1,12})-(?:p(\d{1,3}(?:\.\d{1,3}){0,6})|(\d{1,4}))$/;
+
+const INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+]);
+
+const NON_ATTACHMENT_BODY_MIMES = new Set([
+  'text/plain',
+  'text/html',
+  'text/enriched',
+  'text/rfc822-headers',
+]);
+
+const MIME_DEFAULT_EXTENSIONS: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'application/msword': '.doc',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'application/zip': '.zip',
+  'text/csv': '.csv',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+};
+
+export type ParsedMailAttachmentId =
+  | { kind: 'part'; part: string }
+  | { kind: 'index'; index: number };
+
+export function parseMailAttachmentId(
+  rawAttachmentId: string,
+  expectedUid?: number
+): ParsedMailAttachmentId | null {
+  const match = MAIL_ATTACHMENT_ID_PATTERN.exec(rawAttachmentId.trim());
+  if (!match) return null;
+
+  const uidPart = Number(match[1]);
+  if (expectedUid !== undefined && uidPart !== expectedUid) {
+    return null;
+  }
+
+  if (match[2]) {
+    return { kind: 'part', part: match[2] };
+  }
+
+  const index = Number(match[3]) - 1;
+  if (!Number.isInteger(index) || index < 0) return null;
+  return { kind: 'index', index };
+}
+
+function getCaseInsensitiveParam(
+  params: Record<string, string> | undefined,
+  targetKey: string
+): string {
+  if (!params || typeof params !== 'object') return '';
+  const lowerTarget = targetKey.toLowerCase();
+  for (const [key, value] of Object.entries(params)) {
+    if (key.toLowerCase() === lowerTarget && typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return '';
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isCidReferencedInHtml(rawHtml: string | null | undefined, cid: string): boolean {
+  if (!rawHtml || !cid) return false;
+  const escaped = escapeRegExp(cid);
+  const pattern = new RegExp(`cid:${escaped}(?=["'\\s>)]|$)`, 'i');
+  return pattern.test(rawHtml);
+}
+
+/**
+ * Une pièce jointe n'est considérée comme "image inline embarquée" (et donc masquée
+ * de la barre des pièces jointes) QUE s'il s'agit d'une image supportée dans le HTML
+ * effectivement référencée via cid:, ou d'une image inline sans nom de fichier.
+ * Les documents (PDF, Word, Excel, PowerPoint, CSV, ZIP, etc.) ne sont JAMAIS masqués,
+ * même envoyés en Content-Disposition: inline (Apple Mail) ou avec un Content-ID (Outlook).
+ */
+export function isEmbeddedInlineImageAttachment(params: {
+  contentType: string;
+  contentDisposition?: string | null;
+  cid?: string | null;
+  filename?: string | null;
+  rawHtml?: string | null;
+}): boolean {
+  const normalizedMime = (params.contentType || '').toLowerCase().split(';')[0].trim();
+  if (!INLINE_IMAGE_MIMES.has(normalizedMime)) {
+    return false;
+  }
+
+  const cleanCid = (params.cid || '').trim().replace(/^<|>$/g, '');
+  const disposition = (params.contentDisposition || '').toLowerCase().trim();
+  const hasFilename = Boolean(params.filename && params.filename.trim().length > 0);
+
+  if (cleanCid && isCidReferencedInHtml(params.rawHtml, cleanCid)) {
+    return true;
+  }
+
+  if (disposition === 'inline' && !hasFilename) {
+    return true;
+  }
+
+  // En mode aperçu liste (rawHtml === undefined), une image inline portant un cid
+  // est typiquement un logo de signature plutôt qu'une pièce jointe documentaire.
+  if (params.rawHtml === undefined && cleanCid && disposition !== 'attachment') {
+    return true;
+  }
+
+  return false;
+}
+
+function estimateDecodedNodeSize(node: MessageStructureObject): number {
+  const rawSize = Number(node.size ?? 0);
+  if (!Number.isFinite(rawSize) || rawSize <= 0) return 0;
+  const encoding = (node.encoding || '').toLowerCase().trim();
+  if (encoding === 'base64') {
+    return Math.floor(rawSize * 0.75);
+  }
+  return Math.floor(rawSize);
+}
+
+function buildFallbackFilename(contentType: string, index: number): string {
+  const ext = MIME_DEFAULT_EXTENSIONS[contentType] || '';
+  return `piece-jointe-${index}${ext}`;
+}
+
+export function extractStructureAttachments(
+  root: MessageStructureObject | undefined,
+  options: { uid: number; rawHtml?: string | null }
+): MailAttachmentMeta[] {
+  if (!root) return [];
+
+  const results: MailAttachmentMeta[] = [];
+
+  const walk = (node: MessageStructureObject, depth: number): void => {
+    if (depth > MAX_STRUCTURE_DEPTH || results.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      return;
+    }
+
+    const type = (node.type || '').toLowerCase().split(';')[0].trim();
+    if (Array.isArray(node.childNodes) && node.childNodes.length > 0) {
+      for (const child of node.childNodes) {
+        walk(child, depth + 1);
+      }
+      return;
+    }
+
+    if (!type || type.startsWith('multipart/')) {
+      return;
+    }
+
+    const disposition = (node.disposition || '').toLowerCase().trim();
+    const filename =
+      getCaseInsensitiveParam(node.dispositionParameters, 'filename') ||
+      getCaseInsensitiveParam(node.parameters, 'name');
+    const cid = (node.id || '').trim().replace(/^<|>$/g, '');
+
+    // Ignore le corps texte/HTML principal du mail (sauf s'il est explicitement attaché)
+    if (NON_ATTACHMENT_BODY_MIMES.has(type) && disposition !== 'attachment' && !filename) {
+      return;
+    }
+
+    // Ignore les invitations calendrier inline sans fichier attaché
+    if (type === 'text/calendar' && disposition !== 'attachment' && !filename) {
+      return;
+    }
+
+    const isInline = isEmbeddedInlineImageAttachment({
+      contentType: type,
+      contentDisposition: disposition,
+      cid,
+      filename,
+      rawHtml: options.rawHtml,
+    });
+
+    const nextIdx = results.length + 1;
+    const partId =
+      typeof node.part === 'string' && /^\d{1,3}(?:\.\d{1,3}){0,6}$/.test(node.part)
+        ? `${options.uid}-p${node.part}`
+        : `${options.uid}-${nextIdx}`;
+
+    results.push({
+      id: partId,
+      filename: (filename || buildFallbackFilename(type, nextIdx)).slice(0, 200),
+      contentType: type || 'application/octet-stream',
+      sizeBytes: estimateDecodedNodeSize(node),
+      contentId: cid || null,
+      isInline,
+    });
+  };
+
+  walk(root, 0);
+  return results;
+}
+
+export function findStructureNodeByPart(
+  root: MessageStructureObject | undefined,
+  targetPart: string,
+  depth = 0
+): MessageStructureObject | null {
+  if (!root || depth > MAX_STRUCTURE_DEPTH) return null;
+
+  const type = (root.type || '').toLowerCase().split(';')[0].trim();
+  if (root.part === targetPart && !type.startsWith('multipart/')) {
+    return root;
+  }
+
+  if (Array.isArray(root.childNodes)) {
+    for (const child of root.childNodes) {
+      const found = findStructureNodeByPart(child, targetPart, depth + 1);
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
+
+async function readStreamWithByteLimit(
+  stream: NodeJS.ReadableStream,
+  maxBytes: number
+): Promise<Buffer | 'TOO_LARGE'> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      stream.removeAllListeners('data');
+      stream.removeAllListeners('end');
+      stream.removeAllListeners('error');
+    };
+
+    stream.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        cleanup();
+        if ('destroy' in stream && typeof (stream as { destroy?: () => void }).destroy === 'function') {
+          (stream as { destroy: () => void }).destroy();
+        }
+        resolve('TOO_LARGE');
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks, totalBytes));
+    });
+
+    stream.on('error', (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
+  });
+}
 
 const FOLDER_SORT_ORDER: Record<MailFolderSpecialUse, number> = {
   inbox: 0,
@@ -90,17 +369,8 @@ function mapMailparserAddresses(
   return results;
 }
 
-function hasAttachmentInStructure(node: MessageStructureObject | undefined): boolean {
-  if (!node) return false;
-  const disposition = typeof node.disposition === 'string' ? node.disposition.toLowerCase() : '';
-  if (disposition === 'attachment') return true;
-  if (node.dispositionParameters && typeof node.dispositionParameters['filename'] === 'string') {
-    return true;
-  }
-  if (Array.isArray(node.childNodes)) {
-    return node.childNodes.some((child) => hasAttachmentInStructure(child));
-  }
-  return false;
+export function hasAttachmentInStructure(node: MessageStructureObject | undefined): boolean {
+  return extractStructureAttachments(node, { uid: 0 }).some((att) => !att.isInline);
 }
 
 function toIsoDate(value: Date | string | undefined): string | null {
@@ -380,6 +650,7 @@ export class ImapSmtpProvider implements MailProvider {
               flags?: Set<string>;
               size?: number;
               internalDate?: Date | string;
+              bodyStructure?: MessageStructureObject;
               source?: Buffer;
             }
           | null = null;
@@ -391,6 +662,7 @@ export class ImapSmtpProvider implements MailProvider {
             flags: true,
             size: true,
             internalDate: true,
+            bodyStructure: true,
             source: { maxLength: MAX_DETAIL_SOURCE_BYTES },
           },
           { uid: true }
@@ -406,30 +678,47 @@ export class ImapSmtpProvider implements MailProvider {
         }
 
         const parsed = await simpleParser(matchedMsg.source);
+        const textBody = typeof parsed.text === 'string' ? parsed.text : '';
+        const rawHtml = typeof parsed.html === 'string' ? parsed.html : '';
+
         const inlineCidMap = new Map<string, InlineCidResource>();
-        const attachments: MailAttachmentMeta[] = [];
+        const parsedAttachments: MailAttachmentMeta[] = [];
 
         (parsed.attachments || []).forEach((att, idx) => {
           const cid = (att.cid || att.contentId || '').trim().replace(/^<|>$/g, '');
-          const isInline = Boolean(att.contentDisposition === 'inline' || cid);
+          const contentType = att.contentType || 'application/octet-stream';
           if (cid && Buffer.isBuffer(att.content)) {
             inlineCidMap.set(cid.toLowerCase(), {
-              contentType: att.contentType || 'application/octet-stream',
+              contentType,
               content: att.content,
             });
           }
-          attachments.push({
+          const isInline = isEmbeddedInlineImageAttachment({
+            contentType,
+            contentDisposition: att.contentDisposition,
+            cid,
+            filename: att.filename,
+            rawHtml,
+          });
+          parsedAttachments.push({
             id: `${options.uid}-${idx + 1}`,
-            filename: (att.filename || `piece-jointe-${idx + 1}`).slice(0, 200),
-            contentType: att.contentType || 'application/octet-stream',
+            filename: (att.filename || buildFallbackFilename(contentType.toLowerCase(), idx + 1)).slice(0, 200),
+            contentType,
             sizeBytes: Number(att.size ?? att.content?.length ?? 0),
             contentId: cid || null,
             isInline,
           });
         });
 
-        const textBody = typeof parsed.text === 'string' ? parsed.text : '';
-        const rawHtml = typeof parsed.html === 'string' ? parsed.html : '';
+        // Priorité à BODYSTRUCTURE (indépendant de la troncature 5 Mo et adressable par partie MIME)
+        const structureAttachments = extractStructureAttachments(matchedMsg.bodyStructure, {
+          uid: matchedMsg.uid,
+          rawHtml,
+        });
+
+        const attachments =
+          structureAttachments.length > 0 ? structureAttachments : parsedAttachments;
+        const visibleAttachments = attachments.filter((a) => !a.isInline);
 
         let sanitizedHtml: string;
         let hasBlockedRemoteImages = false;
@@ -474,7 +763,7 @@ export class ImapSmtpProvider implements MailProvider {
           snippet: buildSnippet(textBody),
           isRead: Boolean(matchedMsg.flags?.has('\\Seen')),
           isFlagged: Boolean(matchedMsg.flags?.has('\\Flagged')),
-          hasAttachments: attachments.some((a) => !a.isInline),
+          hasAttachments: visibleAttachments.length > 0,
           sizeBytes: Number(matchedMsg.size ?? matchedMsg.source.length),
           inReplyTo: parsed.inReplyTo ? String(parsed.inReplyTo).trim() : null,
           references,
@@ -482,7 +771,7 @@ export class ImapSmtpProvider implements MailProvider {
           sanitizedHtml,
           hasBlockedRemoteImages,
           blockedRemoteImagesCount,
-          attachments: attachments.filter((a) => !a.isInline),
+          attachments: visibleAttachments,
         };
       } finally {
         lock.release();
@@ -644,12 +933,10 @@ export class ImapSmtpProvider implements MailProvider {
       attachmentId: string;
     }
   ): Promise<MailAttachmentDownload | 'TOO_LARGE' | null> {
-    const idMatch = /^(\d{1,12})-(\d{1,4})$/.exec(options.attachmentId.trim());
-    if (!idMatch || Number(idMatch[1]) !== options.uid) {
+    const parsedId = parseMailAttachmentId(options.attachmentId, options.uid);
+    if (!parsedId) {
       return null;
     }
-    const targetIdx = Number(idMatch[2]) - 1;
-    if (targetIdx < 0) return null;
 
     return withImapClient(ctx, async (client) => {
       const lock = await client.getMailboxLock(options.folder, { readOnly: true });
@@ -664,6 +951,80 @@ export class ImapSmtpProvider implements MailProvider {
           return null;
         }
 
+        // Chemin principal : téléchargement direct de la partie MIME (sans charger tout l'email)
+        if (parsedId.kind === 'part') {
+          let bodyStructure: MessageStructureObject | undefined;
+          for await (const msg of client.fetch(
+            String(options.uid),
+            {
+              uid: true,
+              bodyStructure: true,
+            },
+            { uid: true }
+          )) {
+            if (msg.uid === options.uid) {
+              bodyStructure = msg.bodyStructure;
+              break;
+            }
+          }
+
+          const node = findStructureNodeByPart(bodyStructure, parsedId.part);
+          if (!node) {
+            return null;
+          }
+
+          const contentType =
+            (node.type || '').toLowerCase().split(';')[0].trim() || 'application/octet-stream';
+          const filenameFromStructure =
+            getCaseInsensitiveParam(node.dispositionParameters, 'filename') ||
+            getCaseInsensitiveParam(node.parameters, 'name');
+
+          // Pré-vérification anti-OOM si la taille décodée estimée dépasse largement le plafond
+          const estimatedSize = estimateDecodedNodeSize(node);
+          if (estimatedSize > MAX_ATTACHMENT_DOWNLOAD_BYTES + 256 * 1024) {
+            return 'TOO_LARGE';
+          }
+
+          // maxBytes dans imapflow borne les octets encodés FETCH (base64 ≈ +37 % avec CRLF)
+          const maxEncodedBytes = Math.ceil((MAX_ATTACHMENT_DOWNLOAD_BYTES + 8192) * 1.45);
+          const downloaded = await client.download(String(options.uid), parsedId.part, {
+            uid: true,
+            maxBytes: maxEncodedBytes,
+            decodeText: false,
+          });
+
+          if (!downloaded || !downloaded.content) {
+            return null;
+          }
+
+          const contentBuffer = await readStreamWithByteLimit(
+            downloaded.content,
+            MAX_ATTACHMENT_DOWNLOAD_BYTES
+          );
+          if (contentBuffer === 'TOO_LARGE') {
+            return 'TOO_LARGE';
+          }
+
+          const resolvedType =
+            (downloaded.meta?.contentType || contentType || 'application/octet-stream')
+              .toLowerCase()
+              .split(';')[0]
+              .trim();
+          const resolvedName = (
+            filenameFromStructure ||
+            downloaded.meta?.filename ||
+            buildFallbackFilename(resolvedType, 1)
+          ).slice(0, 180);
+
+          return {
+            filename: resolvedName,
+            contentType: resolvedType,
+            sizeBytes: contentBuffer.length,
+            content: contentBuffer,
+          };
+        }
+
+        // Chemin legacy rétrocompatible (<uid>-<index>)
         let sourceBuffer: Buffer | null = null;
         for await (const msg of client.fetch(
           String(options.uid),
@@ -682,7 +1043,7 @@ export class ImapSmtpProvider implements MailProvider {
         if (!sourceBuffer) return null;
 
         const parsed = await simpleParser(sourceBuffer);
-        const attachment = (parsed.attachments || [])[targetIdx];
+        const attachment = (parsed.attachments || [])[parsedId.index];
         if (!attachment || !Buffer.isBuffer(attachment.content)) {
           return null;
         }
@@ -692,7 +1053,7 @@ export class ImapSmtpProvider implements MailProvider {
         }
 
         return {
-          filename: (attachment.filename || `piece-jointe-${targetIdx + 1}`).slice(0, 180),
+          filename: (attachment.filename || `piece-jointe-${parsedId.index + 1}`).slice(0, 180),
           contentType: attachment.contentType || 'application/octet-stream',
           sizeBytes: attachment.content.length,
           content: attachment.content,

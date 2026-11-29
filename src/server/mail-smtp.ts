@@ -7,12 +7,21 @@ export const MAX_SMTP_RECIPIENTS = 50;
 export const MAX_SMTP_SUBJECT_LENGTH = 250;
 export const MAX_SMTP_TEXT_BODY_LENGTH = 100_000;
 export const MAX_SMTP_HTML_BODY_LENGTH = 500_000;
+export const MAX_SMTP_ATTACHMENTS = 10;
+export const MAX_SMTP_ATTACHMENT_BYTES = 4 * 1024 * 1024; // 4 Mo max par pièce jointe
+export const MAX_SMTP_TOTAL_ATTACHMENTS_BYTES = 10 * 1024 * 1024; // 10 Mo max cumulés
 const MAX_REFERENCES_COUNT = 20;
 const MAX_MESSAGE_ID_LENGTH = 255;
 
 const STRICT_EMAIL_PATTERN =
   /^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\]]{2,}$/;
 const MESSAGE_ID_PATTERN = /^<[^<>\s]{1,250}>$/;
+
+export interface SmtpAttachment {
+  filename: string;
+  contentType: string;
+  content: Buffer;
+}
 
 export interface ValidatedSendMailPayload {
   to: string[];
@@ -22,6 +31,8 @@ export interface ValidatedSendMailPayload {
   textBody: string;
   /** Corps HTML optionnel généré exclusivement côté serveur (non accepté par validateSendMailPayload). */
   htmlBody?: string | null;
+  /** Pièces jointes en mémoire exclusivement construites côté serveur (jamais acceptées depuis le body client). */
+  attachments?: SmtpAttachment[];
   inReplyTo: string | null;
   references: string[];
   totalRecipients: number;
@@ -317,6 +328,60 @@ async function appendToSentFolderBestEffort(
   }
 }
 
+function sanitizeSmtpAttachmentFilename(rawFilename: string, index: number): string {
+  const baseName = String(rawFilename || '').split(/[/\\]/).pop() ?? '';
+  let cleaned = '';
+  for (let i = 0; i < baseName.length; i++) {
+    const code = baseName.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) {
+      cleaned += baseName[i];
+    }
+  }
+  cleaned = cleaned
+    .replace(/["';<>|:*?]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 150);
+  return cleaned || `piece-jointe-${index + 1}`;
+}
+
+export function sanitizeSmtpAttachments(
+  rawAttachments: SmtpAttachment[] | undefined
+): NonNullable<SendMailOptions['attachments']> {
+  if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) {
+    return [];
+  }
+
+  const safeList: NonNullable<SendMailOptions['attachments']> = [];
+  let totalBytes = 0;
+
+  for (const att of rawAttachments) {
+    if (safeList.length >= MAX_SMTP_ATTACHMENTS) break;
+    if (!att || !Buffer.isBuffer(att.content) || att.content.length === 0) continue;
+    if (att.content.length > MAX_SMTP_ATTACHMENT_BYTES) continue;
+    if (totalBytes + att.content.length > MAX_SMTP_TOTAL_ATTACHMENTS_BYTES) continue;
+
+    const cleanType = String(att.contentType || 'application/octet-stream')
+      .toLowerCase()
+      .split(';')[0]
+      .trim();
+    const safeContentType =
+      /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(cleanType)
+        ? cleanType
+        : 'application/octet-stream';
+
+    safeList.push({
+      filename: sanitizeSmtpAttachmentFilename(att.filename, safeList.length),
+      content: att.content,
+      contentType: safeContentType,
+      contentDisposition: 'attachment',
+    });
+    totalBytes += att.content.length;
+  }
+
+  return safeList;
+}
+
 export async function sendMailViaSmtp(
   ctx: SmtpSendContext,
   payload: ValidatedSendMailPayload
@@ -332,6 +397,7 @@ export async function sendMailViaSmtp(
     typeof payload.htmlBody === 'string' && payload.htmlBody.trim().length > 0
       ? payload.htmlBody.slice(0, MAX_SMTP_HTML_BODY_LENGTH)
       : null;
+  const safeAttachments = sanitizeSmtpAttachments(payload.attachments);
 
   const baseMailOptions: SendMailOptions = {
     from: fromField,
@@ -340,6 +406,7 @@ export async function sendMailViaSmtp(
     subject: payload.subject,
     text: payload.textBody,
     ...(safeHtmlBody ? { html: safeHtmlBody } : {}),
+    ...(safeAttachments.length > 0 ? { attachments: safeAttachments } : {}),
     ...(payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
     ...(payload.references.length > 0 ? { references: payload.references } : {}),
   };
