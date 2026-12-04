@@ -1441,6 +1441,7 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
   const ingestedEmailReceivedMap = new Map<string, string>();
   const eventEmailReceivedMap = new Map<string, string>();
   const assignmentEmailReceivedMap = new Map<string, string>();
+  const assignmentOpenedAtMap = new Map<string, string>();
 
   const keepEarliestIso = (map: Map<string, string>, quoteId: string, candidate: unknown): void => {
     if (typeof candidate !== 'string' || !candidate) return;
@@ -1465,7 +1466,7 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
         .in('quote_id', quoteIds),
       adminClient
         .from('mail_assignments')
-        .select('quote_id, forwarded_at')
+        .select('quote_id, forwarded_at, opened_at')
         .in('quote_id', quoteIds),
     ]);
 
@@ -1495,7 +1496,9 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
 
     for (const assignment of assignmentsRes.data || []) {
       if (!assignment.quote_id) continue;
-      keepEarliestIso(assignmentEmailReceivedMap, String(assignment.quote_id), assignment.forwarded_at);
+      const qid = String(assignment.quote_id);
+      keepEarliestIso(assignmentEmailReceivedMap, qid, assignment.forwarded_at);
+      keepEarliestIso(assignmentOpenedAtMap, qid, assignment.opened_at);
     }
   }
 
@@ -1511,25 +1514,58 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
 
   const formattedQuotes = (quoteRows || []).map((row) => {
     const quoteIdStr = String(row.id);
-    const createdAt = new Date(row.created_at).getTime();
-    const assignedAt = row.assigned_at ? new Date(row.assigned_at).getTime() : null;
-    const sentAt = row.sent_at ? new Date(row.sent_at).getTime() : null;
+    const createdAtIso = typeof row.created_at === 'string' ? row.created_at : null;
+    const createdAt = createdAtIso ? new Date(createdAtIso).getTime() : Date.now();
+    const assignmentForwardedIso = assignmentEmailReceivedMap.get(quoteIdStr) || null;
+    const rawAssignedIso = typeof row.assigned_at === 'string' ? row.assigned_at : null;
+    const effectiveAssignedIso = (() => {
+      if (assignmentForwardedIso && rawAssignedIso) {
+        return Date.parse(assignmentForwardedIso) <= Date.parse(rawAssignedIso)
+          ? assignmentForwardedIso
+          : rawAssignedIso;
+      }
+      return assignmentForwardedIso || rawAssignedIso || (row.assigned_to ? createdAtIso : null);
+    })();
+    const assignedAt = effectiveAssignedIso ? new Date(effectiveAssignedIso).getTime() : null;
+    const sentAtIso = typeof row.sent_at === 'string' ? row.sent_at : null;
+    const sentAt = sentAtIso ? new Date(sentAtIso).getTime() : null;
+    const negotiationStartedAtIso =
+      typeof row.negotiation_started_at === 'string' ? row.negotiation_started_at : null;
+    const negotiationStartedAtMs = negotiationStartedAtIso
+      ? new Date(negotiationStartedAtIso).getTime()
+      : null;
     const updatedAt = new Date(row.updated_at).getTime();
-    const respondedAt = row.responded_at ? new Date(row.responded_at).getTime() : null;
+    const respondedAtIso = typeof row.responded_at === 'string' ? row.responded_at : null;
+    const respondedAt = respondedAtIso ? new Date(respondedAtIso).getTime() : null;
     const status = String(row.status || 'draft');
     const amount = Number(row.total_amount || 0);
     const repId = row.assigned_to ? String(row.assigned_to) : 'unassigned';
     const repName = repMap.get(repId) || 'Non assigné';
     const clientName = prospectMap.get(String(row.prospect_id)) || 'Client';
 
+    const referenceStartMs = assignedAt ?? createdAt;
     let commercialMinutes: number;
     if (sentAt) {
-      commercialMinutes = Math.max(0, Math.round((sentAt - createdAt) / 60000));
+      commercialMinutes = Math.max(0, Math.round((sentAt - referenceStartMs) / 60000));
     } else if (status === 'sent' || status === 'accepted' || status === 'rejected') {
-      commercialMinutes = Math.max(0, Math.round((updatedAt - createdAt) / 60000));
+      commercialMinutes = Math.max(0, Math.round((updatedAt - referenceStartMs) / 60000));
     } else {
-      commercialMinutes = Math.max(0, Math.round((Date.now() - createdAt) / 60000));
+      commercialMinutes = Math.max(0, Math.round((Date.now() - referenceStartMs) / 60000));
     }
+
+    const isDecidedStatus = status === 'accepted' || status === 'rejected' || status === 'expired';
+    const isInNegotiation = Boolean(negotiationStartedAtMs) && !isDecidedStatus;
+    let negotiationMinutes: number | null = null;
+    if (negotiationStartedAtMs) {
+      const endMs = respondedAt ?? (isDecidedStatus ? updatedAt : Date.now());
+      negotiationMinutes = Math.max(0, Math.round((endMs - negotiationStartedAtMs) / 60000));
+    }
+    const negotiationDelayFormatted =
+      negotiationMinutes !== null
+        ? isInNegotiation
+          ? `En cours — ${formatMinutes(negotiationMinutes)}`
+          : formatMinutes(negotiationMinutes)
+        : '—';
 
     let clientMinutes: number | null = null;
     if (respondedAt && sentAt) {
@@ -1542,7 +1578,16 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
     const isSlaBreach = commercialMinutes > 1440; // > 24h
     const isOverdue = (status === 'draft' && commercialMinutes > 2880) || (status === 'draft' && isSlaBreach);
     const firstOpenedAt = typeof row.first_opened_at === 'string' ? row.first_opened_at : null;
-    const outlookReadAt = typeof row.outlook_read_at === 'string' ? row.outlook_read_at : null;
+    const rawOutlookReadAt = typeof row.outlook_read_at === 'string' ? row.outlook_read_at : null;
+    const assignmentOpenedIso = assignmentOpenedAtMap.get(quoteIdStr) || null;
+    const outlookReadAt = (() => {
+      if (assignmentOpenedIso && rawOutlookReadAt) {
+        return Date.parse(assignmentOpenedIso) <= Date.parse(rawOutlookReadAt)
+          ? assignmentOpenedIso
+          : rawOutlookReadAt;
+      }
+      return assignmentOpenedIso || rawOutlookReadAt;
+    })();
     const sourceChannel = row.source_channel === 'outlook_imap' ? 'outlook_imap' : 'manual';
     const emailReceivedAt =
       ingestedEmailReceivedMap.get(quoteIdStr) ||
@@ -1611,10 +1656,19 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
       isSlaBreach,
       isOverdue,
       date: new Date(row.created_at).toISOString().slice(0, 10),
+      createdAt: createdAtIso,
       createdAtFormatted: formatDateTimeFr(row.created_at),
-      assignedAtFormatted: assignedAt ? formatDateTimeFr(assignedAt) : (row.assigned_to ? formatDateTimeFr(row.created_at) : 'Non assigné'),
-      sentAtFormatted: sentAt ? formatDateTimeFr(sentAt) : (status === 'sent' ? 'Envoyée' : 'En attente'),
-      respondedAtFormatted: respondedAt ? formatDateTimeFr(respondedAt) : '—',
+      assignedAt: effectiveAssignedIso,
+      assignedAtFormatted: effectiveAssignedIso ? formatDateTimeFr(effectiveAssignedIso) : 'Non assigné',
+      sentAt: sentAtIso,
+      sentAtFormatted: sentAtIso ? formatDateTimeFr(sentAtIso) : (status === 'sent' ? 'Envoyée' : 'En attente'),
+      negotiationStartedAt: negotiationStartedAtIso,
+      negotiationStartedAtFormatted: negotiationStartedAtIso ? formatDateTimeFr(negotiationStartedAtIso) : '—',
+      negotiationMinutes,
+      negotiationDelayFormatted,
+      isInNegotiation,
+      respondedAt: respondedAtIso,
+      respondedAtFormatted: respondedAtIso ? formatDateTimeFr(respondedAtIso) : '—',
       sourceChannel,
       emailReceivedAt,
       emailReceivedAtFormatted,
@@ -1625,6 +1679,7 @@ export const getQuoteTimingAnalyticsHandler = async (req: express.Request, res: 
       isUnopened,
       isUnopenedAlert,
       isBlocked,
+      blockedAt,
       blockedAtFormatted: blockedAt ? formatDateTimeFr(blockedAt) : '—',
       blockedCategory,
       blockedCategoryLabel: blockedCategory ? QUOTE_BLOCK_CATEGORY_LABELS[blockedCategory] : null,

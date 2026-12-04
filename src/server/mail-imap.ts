@@ -760,6 +760,7 @@ export class ImapSmtpProvider implements MailProvider {
           cc: ccList,
           replyTo: replyToList,
           date: toIsoDate(parsed.date ?? matchedMsg.internalDate),
+          internalDate: toIsoDate(matchedMsg.internalDate),
           snippet: buildSnippet(textBody),
           isRead: Boolean(matchedMsg.flags?.has('\\Seen')),
           isFlagged: Boolean(matchedMsg.flags?.has('\\Flagged')),

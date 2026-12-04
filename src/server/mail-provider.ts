@@ -32,6 +32,8 @@ export interface MailSummary {
   from: MailAddress | null;
   to: MailAddress[];
   date: string | null;
+  /** Horodatage serveur IMAP de réception dans la boîte (plus fiable que l'en-tête Date: externe). */
+  internalDate?: string | null;
   snippet: string;
   isRead: boolean;
   isFlagged: boolean;

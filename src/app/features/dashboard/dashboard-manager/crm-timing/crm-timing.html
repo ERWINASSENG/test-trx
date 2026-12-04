@@ -446,7 +446,9 @@
                     [class.dark:text-slate-100]="!quote.isSlaBreach">
                     {{ quote.commercialDelayFormatted }}
                   </span>
-                  <div class="text-[11px] text-slate-400">{{ quote.sentAtFormatted }}</div>
+                  <div class="text-[11px] text-slate-400">
+                    {{ quote.sentAt ? formatLocalDateTime(quote.sentAt, quote.sentAtFormatted) : quote.sentAtFormatted }}
+                  </div>
                 </td>
                 <td class="p-4 text-slate-600 dark:text-slate-400">
                   {{ quote.clientDelayFormatted }}
@@ -568,7 +570,7 @@
                   <td class="py-3 px-4 align-top" data-forward-step="sent" data-forward-state="done">
                     <div class="inline-flex items-center gap-2">
                       <span class="w-2.5 h-2.5 rounded-full bg-slate-900 dark:bg-white shrink-0" aria-hidden="true"></span>
-                      <span class="font-mono text-[11px] text-slate-700 dark:text-slate-200">{{ item.forwardedAtFormatted }}</span>
+                      <span class="font-mono text-[11px] text-slate-700 dark:text-slate-200">{{ formatLocalDateTime(item.forwardedAt, item.forwardedAtFormatted) }}</span>
                     </div>
                   </td>
 
@@ -580,7 +582,7 @@
                     @if (item.openedAt) {
                       <div class="inline-flex items-center gap-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0" aria-hidden="true"></span>
-                        <span class="font-mono text-[11px] text-slate-900 dark:text-white">{{ item.openedAtFormatted }}</span>
+                        <span class="font-mono text-[11px] text-slate-900 dark:text-white">{{ formatLocalDateTime(item.openedAt, item.openedAtFormatted) }}</span>
                       </div>
                       @if (item.openedChannel) {
                         <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 pl-4">
@@ -640,7 +642,7 @@
                         </span>
                       </div>
                       <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-0.5 pl-4">
-                        {{ item.quoteCreatedAtFormatted }}
+                        {{ formatLocalDateTime(item.quoteCreatedAt, item.quoteCreatedAtFormatted) }}
                       </div>
                     } @else {
                       <div class="inline-flex items-center gap-2">
@@ -809,11 +811,13 @@
           </div>
         </div>
 
-        <!-- Chronologie des 6 jalons du cycle de cotation (strictement conditionnels) -->
+        <!-- Chronologie des 7 jalons du cycle de cotation (strictement conditionnels) -->
         @let isAssigned = modalQuote.repId !== 'unassigned';
         @let isMailReceived = !!(modalQuote.emailReceivedAt || modalQuote.sourceChannel === 'outlook_imap');
-        @let isOpened = !!(modalQuote.firstOpenedAt || modalQuote.outlookReadAt);
+        @let effectiveOpenedAt = getEffectiveOpenedAt(modalQuote);
+        @let isOpened = !!effectiveOpenedAt;
         @let isSent = modalQuote.status !== 'draft';
+        @let hasNegotiation = !!modalQuote.negotiationStartedAt;
         @let isDecided = modalQuote.status === 'accepted' || modalQuote.status === 'rejected' || modalQuote.status === 'expired';
         <div class="space-y-4 pt-1 text-xs">
 
@@ -832,7 +836,7 @@
                 Attribution au commercial
               </div>
               @if (isAssigned) {
-                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ modalQuote.assignedAtFormatted || modalQuote.createdAtFormatted }}</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ formatLocalDateTime(modalQuote.assignedAt, modalQuote.assignedAtFormatted || modalQuote.createdAtFormatted) }}</div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 break-words">{{ modalQuote.repName }}</div>
               } @else {
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">En attente d’attribution</div>
@@ -855,7 +859,7 @@
                 Mail reçu
               </div>
               @if (isMailReceived) {
-                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ modalQuote.emailReceivedAtFormatted || 'Date inconnue' }}</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ formatLocalDateTime(modalQuote.emailReceivedAt, modalQuote.emailReceivedAtFormatted || 'Date inconnue') }}</div>
               } @else {
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">Création manuelle (sans mail)</div>
               }
@@ -878,7 +882,7 @@
               </div>
               @if (isOpened) {
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">
-                  {{ modalQuote.firstOpenedAt ? modalQuote.firstOpenedAtFormatted : modalQuote.outlookReadAtFormatted }}
+                  {{ formatLocalDateTime(effectiveOpenedAt, modalQuote.outlookReadAtFormatted || modalQuote.firstOpenedAtFormatted || '—') }}
                 </div>
               } @else {
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">En attente d’ouverture</div>
@@ -894,7 +898,7 @@
             </div>
             <div class="min-w-0 flex-1 space-y-0.5 pb-2">
               <div class="font-medium text-slate-900 dark:text-white">Création de la cotation</div>
-              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ modalQuote.createdAtFormatted }}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ formatLocalDateTime(modalQuote.createdAt, modalQuote.createdAtFormatted) }}</div>
             </div>
           </div>
 
@@ -913,7 +917,7 @@
                 Offre transmise au client
               </div>
               @if (isSent) {
-                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ modalQuote.sentAtFormatted }}</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ formatLocalDateTime(modalQuote.sentAt, modalQuote.sentAtFormatted) }}</div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 break-words">Temps de chiffrage commercial : {{ modalQuote.commercialDelayFormatted }}</div>
               } @else {
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">En attente d’envoi</div>
@@ -921,7 +925,36 @@
             </div>
           </div>
 
-          <!-- Jalon 6 : Décision du client -->
+          <!-- Jalon 6 : Négociation -->
+          <div class="flex gap-3" data-milestone-step="negotiation" [attr.data-milestone-state]="hasNegotiation ? 'done' : 'pending'">
+            <div class="flex flex-col items-center">
+              <div
+                class="w-3 h-3 rounded-full shrink-0 mt-0.5"
+                [class]="hasNegotiation ? 'bg-amber-500 dark:bg-amber-400' : 'border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'"
+                aria-hidden="true">
+              </div>
+              <div class="w-0.5 h-full bg-slate-200 dark:bg-slate-800 mt-1" aria-hidden="true"></div>
+            </div>
+            <div class="min-w-0 flex-1 space-y-0.5 pb-2">
+              <div class="font-medium" [class]="hasNegotiation ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'">
+                Négociation
+              </div>
+              @if (hasNegotiation) {
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">
+                  Début : {{ formatLocalDateTime(modalQuote.negotiationStartedAt, modalQuote.negotiationStartedAtFormatted || '—') }}
+                </div>
+                <div class="text-[11px] font-medium text-amber-700 dark:text-amber-300 break-words">
+                  Durée des négociations : {{ modalQuote.negotiationDelayFormatted || '—' }}
+                </div>
+              } @else if (isDecided) {
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">Aucune négociation</div>
+              } @else {
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">En attente de négociation</div>
+              }
+            </div>
+          </div>
+
+          <!-- Jalon 7 : Décision du client -->
           <div class="flex gap-3" data-milestone-step="decision" [attr.data-milestone-state]="isDecided ? 'done' : 'pending'">
             <div class="flex flex-col items-center">
               <div
@@ -935,7 +968,7 @@
                 Décision du client
               </div>
               @if (isDecided) {
-                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ modalQuote.respondedAtFormatted }}</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-words">{{ formatLocalDateTime(modalQuote.respondedAt, modalQuote.respondedAtFormatted) }}</div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400">
                   Statut : {{ modalQuote.status === 'accepted' ? 'Acceptée' : modalQuote.status === 'rejected' ? 'Refusée' : 'Expirée' }}
                 </div>
@@ -956,22 +989,22 @@
             @if (modalQuote.blockedReason) {
               <div class="text-rose-700 dark:text-rose-200 break-words">{{ modalQuote.blockedReason }}</div>
             }
-            <div class="text-[10px] font-mono text-rose-500">Signalé le {{ modalQuote.blockedAtFormatted }}</div>
+            <div class="text-[10px] font-mono text-rose-500">Signalé le {{ formatLocalDateTime(modalQuote.blockedAt, modalQuote.blockedAtFormatted || '—') }}</div>
           </div>
         }
 
-        <!-- Suivi d'ouverture (Outlook & Plateforme) -->
+        <!-- Suivi d'ouverture (Mail & Plateforme) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-3 text-xs">
           <div class="min-w-0">
-            <div class="text-slate-400 text-[11px]">Lecture mail (Outlook)</div>
+            <div class="text-slate-400 text-[11px]">Lecture mail (1re ouverture)</div>
             <div class="font-mono font-medium text-slate-900 dark:text-white mt-0.5 break-words">
-              {{ modalQuote.outlookReadAtFormatted || 'Non lu' }}
+              {{ modalQuote.outlookReadAt ? formatLocalDateTime(modalQuote.outlookReadAt, modalQuote.outlookReadAtFormatted || 'Non lu') : 'Non lu' }}
             </div>
           </div>
           <div class="min-w-0">
             <div class="text-slate-400 text-[11px]">1re ouverture plateforme</div>
             <div class="font-mono font-medium text-slate-900 dark:text-white mt-0.5 break-words">
-              {{ modalQuote.firstOpenedAtFormatted || 'Non ouverte' }}
+              {{ modalQuote.firstOpenedAt ? formatLocalDateTime(modalQuote.firstOpenedAt, modalQuote.firstOpenedAtFormatted || 'Non ouverte') : 'Non ouverte' }}
             </div>
           </div>
         </div>
@@ -994,7 +1027,7 @@
                     }
                     <div class="text-[10px] text-slate-400 break-words">Par {{ ev.actorName || 'Système' }}</div>
                   </div>
-                  <div class="shrink-0 font-mono text-[10px] text-slate-500">{{ ev.createdAtFormatted }}</div>
+                  <div class="shrink-0 font-mono text-[10px] text-slate-500">{{ formatLocalDateTime(ev.createdAt, ev.createdAtFormatted) }}</div>
                 </div>
               }
             </div>

@@ -34,6 +34,7 @@ export const QUOTE_EVENT_TYPES = [
   'blocked',
   'unblocked',
   'sent_to_client',
+  'negotiation_started',
   'client_replied',
 ] as const;
 export type QuoteEventType = typeof QUOTE_EVENT_TYPES[number];
@@ -188,9 +189,18 @@ export interface QuoteTimingItem {
   isSlaBreach: boolean;
   isOverdue: boolean;
   date: string;
+  createdAt?: string | null;
   createdAtFormatted: string;
+  assignedAt?: string | null;
   assignedAtFormatted?: string;
+  sentAt?: string | null;
   sentAtFormatted: string;
+  negotiationStartedAt?: string | null;
+  negotiationStartedAtFormatted?: string;
+  negotiationMinutes?: number | null;
+  negotiationDelayFormatted?: string;
+  isInNegotiation?: boolean;
+  respondedAt?: string | null;
   respondedAtFormatted: string;
   sourceChannel?: QuoteSourceChannel;
   emailReceivedAt?: string | null;
@@ -202,6 +212,7 @@ export interface QuoteTimingItem {
   isUnopened?: boolean;
   isUnopenedAlert?: boolean;
   isBlocked?: boolean;
+  blockedAt?: string | null;
   blockedAtFormatted?: string;
   blockedCategory?: QuoteBlockCategory | null;
   blockedCategoryLabel?: string | null;

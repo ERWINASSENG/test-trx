@@ -345,6 +345,7 @@ describe('CrmTimingComponent', () => {
       'opened',
       'created',
       'sent',
+      'negotiation',
       'decision',
     ]);
 
@@ -356,24 +357,34 @@ describe('CrmTimingComponent', () => {
     expect(stateOf('opened')).toBe('pending');
     expect(stateOf('created')).toBe('done');
     expect(stateOf('sent')).toBe('pending');
+    expect(stateOf('negotiation')).toBe('pending');
     expect(stateOf('decision')).toBe('pending');
 
     const text = host.textContent || '';
     expect(text).toContain('Création manuelle (sans mail)');
     expect(text).toContain('En attente d’ouverture');
     expect(text).toContain('En attente d’envoi');
+    expect(text).toContain('En attente de négociation');
     expect(text).toContain('En attente de réponse');
   });
 
-  it('devrait marquer tous les jalons dans l’ordre attendu pour une cotation issue d’un mail ouverte, envoyée et acceptée', () => {
+  it('devrait marquer tous les jalons dans l’ordre attendu (avec négociation) pour une cotation issue d’un mail ouverte, envoyée, négociée et acceptée', () => {
     const acceptedQuote: QuoteTimingItem = {
       ...MOCK_QUOTE_ITEM,
       status: 'accepted',
       sourceChannel: 'outlook_imap',
       emailReceivedAt: '2026-10-20T08:50:00Z',
       emailReceivedAtFormatted: '20/10/2026 à 08:50',
+      outlookReadAt: '2026-10-20T09:05:00Z',
+      outlookReadAtFormatted: '20/10/2026 à 09:05',
       firstOpenedAt: '2026-10-20T09:20:00Z',
       firstOpenedAtFormatted: '20/10/2026 à 09:20',
+      negotiationStartedAt: '2026-10-20T12:00:00Z',
+      negotiationStartedAtFormatted: '20/10/2026 à 12:00',
+      negotiationMinutes: 300,
+      negotiationDelayFormatted: '5h 00m',
+      isInNegotiation: false,
+      respondedAt: '2026-10-20T17:00:00Z',
     };
 
     component.openTimelineModal(acceptedQuote);
@@ -389,6 +400,7 @@ describe('CrmTimingComponent', () => {
       'opened',
       'created',
       'sent',
+      'negotiation',
       'decision',
     ]);
 
@@ -400,12 +412,62 @@ describe('CrmTimingComponent', () => {
     expect(stateOf('opened')).toBe('done');
     expect(stateOf('created')).toBe('done');
     expect(stateOf('sent')).toBe('done');
+    expect(stateOf('negotiation')).toBe('done');
     expect(stateOf('decision')).toBe('done');
 
     const text = host.textContent || '';
     expect(text).toContain('Mail reçu');
-    expect(text).toContain('20/10/2026 à 08:50');
+    expect(text).toContain(component.formatLocalDateTime('2026-10-20T08:50:00Z'));
+    expect(text).toContain('Négociation');
+    expect(text).toContain('Durée des négociations : 5h 00m');
     expect(text).toContain('Acceptée');
+  });
+
+  it('devrait privilégier la première ouverture du mail (outlookReadAt) plutôt qu’une ouverture ultérieure de la cotation', () => {
+    const quoteWithEarlierMailOpen: QuoteTimingItem = {
+      ...MOCK_QUOTE_ITEM,
+      status: 'draft',
+      assignedAt: '2026-11-28T13:50:32.842Z',
+      emailReceivedAt: '2026-11-28T13:50:32.842Z',
+      outlookReadAt: '2026-11-28T13:52:33.743Z',
+      firstOpenedAt: '2026-11-29T14:17:55.906Z',
+      createdAt: '2026-11-29T14:17:55.906Z',
+    };
+
+    expect(component.getEffectiveOpenedAt(quoteWithEarlierMailOpen)).toBe('2026-11-28T13:52:33.743Z');
+
+    component.openTimelineModal(quoteWithEarlierMailOpen);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const openedMilestoneText =
+      host.querySelector('[data-milestone-step="opened"]')?.textContent || '';
+    expect(openedMilestoneText).toContain(
+      component.formatLocalDateTime('2026-11-28T13:52:33.743Z')
+    );
+    expect(openedMilestoneText).not.toContain(
+      component.formatLocalDateTime('2026-11-29T14:17:55.906Z')
+    );
+  });
+
+  it('devrait formater les dates ISO dynamiquement dans le fuseau local du navigateur sans décalage codé en dur', () => {
+    const iso = '2026-11-28T13:50:00.000Z';
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const expected = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+    expect(component.formatLocalDateTime(iso)).toBe(expected);
+    expect(component.formatLocalDateTime(null, 'En attente')).toBe('En attente');
+    expect(component.formatLocalDateTime('invalid-date', 'Fallback')).toBe('Fallback');
+  });
+
+  it('devrait générer des clés calendrier locales YYYY-MM-DD cohérentes avec le numéro de jour', () => {
+    const currentMonthDays = component.calendarDays().filter((day) => day.isCurrentMonth);
+    expect(currentMonthDays.length).toBeGreaterThanOrEqual(28);
+    for (const day of currentMonthDays) {
+      const dayPart = Number(day.dateStr.split('-')[2]);
+      expect(dayPart).toBe(day.dayNumber);
+    }
   });
 
   // -------------------------------------------------------------------------

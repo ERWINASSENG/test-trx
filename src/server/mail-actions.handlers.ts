@@ -164,29 +164,48 @@ export const updateMailFlagsHandler = async (
       return;
     }
 
-    // Détection temps réel d'ouverture d'un mail transféré par un manager (mutation PATCH, jamais sur GET)
+    // Enregistrement immuable de la 1re ouverture du mail (mails transférés ET mails directs)
+    // Mutation PATCH uniquement (jamais sur GET — règle S11).
     if (isRead === true) {
       const adminClient = getSupabaseAdmin();
       if (adminClient) {
         try {
-          const { data: pendingAssignments } = await adminClient
-            .from('mail_assignments')
-            .select('id')
-            .eq('assigned_to', actor.id)
-            .is('opened_at', null)
-            .limit(1);
+          const detail = await mailProvider.getMessage(resolved.ctx, {
+            folder: parsedRef.folder,
+            uidValidity: parsedRef.uidValidity,
+            uid: parsedRef.uid,
+            allowRemoteImages: false,
+          });
 
-          if (pendingAssignments && pendingAssignments.length > 0) {
-            const detail = await mailProvider.getMessage(resolved.ctx, {
-              folder: parsedRef.folder,
-              uidValidity: parsedRef.uidValidity,
-              uid: parsedRef.uid,
-              allowRemoteImages: false,
-            });
-            if (detail?.messageId) {
+          if (detail) {
+            const receivedCandidate = detail.internalDate || detail.date;
+            const parsedReceivedMs =
+              typeof receivedCandidate === 'string' ? Date.parse(receivedCandidate) : Number.NaN;
+            const nowMs = Date.now();
+            const safeReceivedIso = Number.isFinite(parsedReceivedMs)
+              ? new Date(Math.min(parsedReceivedMs, nowMs)).toISOString()
+              : null;
+            const cleanMessageId = detail.messageId ? detail.messageId.trim().slice(0, 255) : null;
+
+            // Mémorise la toute première ouverture (ON CONFLICT DO NOTHING) — zéro contenu mail stocké
+            await adminClient.from('mail_read_receipts').upsert(
+              {
+                account_id: resolved.ctx.accountId,
+                user_id: actor.id,
+                internet_message_id: cleanMessageId,
+                folder: parsedRef.folder,
+                imap_uid: parsedRef.uid,
+                received_at: safeReceivedIso,
+                first_opened_at: new Date(nowMs).toISOString(),
+                opened_channel: 'webmail',
+              },
+              { onConflict: 'account_id,folder,imap_uid', ignoreDuplicates: true }
+            );
+
+            if (cleanMessageId) {
               await markMailAssignmentOpenedByMessageId(adminClient, {
                 assignedTo: actor.id,
-                messageId: detail.messageId,
+                messageId: cleanMessageId,
                 channel: 'webmail',
                 imapUid: parsedRef.uid,
               });
@@ -573,6 +592,38 @@ export const createQuoteFromMailHandler = async (
     const prospectId = existingClient.prospectId;
     const contactId = existingClient.contactId;
 
+    // 4b. Recherche du reçu de 1re ouverture/réception (mails directs ou transférés)
+    let readReceipt: { received_at: string | null; first_opened_at: string | null } | null = null;
+    if (detail.messageId) {
+      const { data: byMsg } = await adminClient
+        .from('mail_read_receipts')
+        .select('received_at, first_opened_at')
+        .eq('account_id', resolved.ctx.accountId)
+        .eq('internet_message_id', detail.messageId.trim().slice(0, 255))
+        .maybeSingle();
+      if (byMsg) {
+        readReceipt = {
+          received_at: typeof byMsg.received_at === 'string' ? byMsg.received_at : null,
+          first_opened_at: typeof byMsg.first_opened_at === 'string' ? byMsg.first_opened_at : null,
+        };
+      }
+    }
+    if (!readReceipt) {
+      const { data: byUid } = await adminClient
+        .from('mail_read_receipts')
+        .select('received_at, first_opened_at')
+        .eq('account_id', resolved.ctx.accountId)
+        .eq('folder', parsedRef.folder)
+        .eq('imap_uid', parsedRef.uid)
+        .maybeSingle();
+      if (byUid) {
+        readReceipt = {
+          received_at: typeof byUid.received_at === 'string' ? byUid.received_at : null,
+          first_opened_at: typeof byUid.first_opened_at === 'string' ? byUid.first_opened_at : null,
+        };
+      }
+    }
+
     // 5. Création de la cotation brouillon vide (règle zéro donnée devinée)
     const descColId = crypto.randomUUID();
     const amountColId = crypto.randomUUID();
@@ -584,6 +635,13 @@ export const createQuoteFromMailHandler = async (
       ? `${senderName} <${senderEmail}>`.slice(0, 310)
       : senderEmail.slice(0, 310);
     const plainBody = (detail.textBody || '').trim().slice(0, 10_000) || null;
+    const earliestMailOpenedIso = (() => {
+      const candidates = [matchedAssignment?.opened_at, readReceipt?.first_opened_at]
+        .filter((v): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v)))
+        .sort((a, b) => Date.parse(a) - Date.parse(b));
+      if (candidates.length > 0) return candidates[0];
+      return detail.isRead ? createdIso : null;
+    })();
 
     const { data: createdQuote, error: quoteErr } = await adminClient
       .from('sales_quotes')
@@ -611,7 +669,7 @@ export const createQuoteFromMailHandler = async (
         source_email_sender: senderDisplay,
         source_email_subject: cleanSubject,
         source_email_body_text: plainBody,
-        outlook_read_at: matchedAssignment?.opened_at || (detail.isRead ? createdIso : null),
+        outlook_read_at: earliestMailOpenedIso,
         first_opened_at: createdIso,
       })
       .select('id, quote_number')
@@ -624,9 +682,11 @@ export const createQuoteFromMailHandler = async (
 
     const quoteId = String(createdQuote.id);
     const quoteNumber = String(createdQuote.quote_number || '');
-    const parsedEmailTime = typeof detail.date === 'string' ? Date.parse(detail.date) : Number.NaN;
+    const rawReceivedCandidate = readReceipt?.received_at || detail.internalDate || detail.date;
+    const parsedEmailTime =
+      typeof rawReceivedCandidate === 'string' ? Date.parse(rawReceivedCandidate) : Number.NaN;
     const emailReceivedAtIso = Number.isFinite(parsedEmailTime)
-      ? new Date(parsedEmailTime).toISOString()
+      ? new Date(Math.min(parsedEmailTime, Date.now())).toISOString()
       : null;
 
     const postCreateTasks: PromiseLike<unknown>[] = [

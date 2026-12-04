@@ -151,16 +151,17 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
     if (startDayOfWeek < 0) startDayOfWeek = 6;
 
     const cells: CalendarDayCell[] = [];
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = this.formatLocalDateKey(new Date());
 
     // Map des cotations par date pour les indicateurs (pastilles)
     const quotes = this.allQuotes();
     const quotesByDate = new Map<string, { count: number; hasOverdue: boolean }>();
     for (const q of quotes) {
-      const existing = quotesByDate.get(q.date) || { count: 0, hasOverdue: false };
+      const localQuoteDate = q.createdAt ? this.formatLocalDateKey(new Date(q.createdAt)) : q.date;
+      const existing = quotesByDate.get(localQuoteDate) || { count: 0, hasOverdue: false };
       existing.count++;
       if (q.isOverdue || q.isSlaBreach) existing.hasOverdue = true;
-      quotesByDate.set(q.date, existing);
+      quotesByDate.set(localQuoteDate, existing);
     }
 
     // Jours du mois précédent pour combler la première semaine
@@ -168,7 +169,7 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
     for (let i = startDayOfWeek - 1; i >= 0; i--) {
       const dayNum = prevMonthLastDay - i;
       const prevDate = new Date(year, month - 1, dayNum);
-      const dateStr = prevDate.toISOString().slice(0, 10);
+      const dateStr = this.formatLocalDateKey(prevDate);
       cells.push({
         dayNumber: dayNum,
         dateStr,
@@ -183,7 +184,7 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
     // Jours du mois courant
     for (let day = 1; day <= lastDayOfMonth.getDate(); day++) {
       const curDate = new Date(year, month, day);
-      const dateStr = curDate.toISOString().slice(0, 10);
+      const dateStr = this.formatLocalDateKey(curDate);
       const stats = quotesByDate.get(dateStr);
       cells.push({
         dayNumber: day,
@@ -201,7 +202,7 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
     if (remaining > 0) {
       for (let day = 1; day <= remaining; day++) {
         const nextDate = new Date(year, month + 1, day);
-        const dateStr = nextDate.toISOString().slice(0, 10);
+        const dateStr = this.formatLocalDateKey(nextDate);
         cells.push({
           dayNumber: day,
           dateStr,
@@ -328,12 +329,50 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
   }
 
   public selectDate(dateStr: string, label?: string): void {
-    const computedLabel = label || `${new Date(dateStr).getDate()} ${new Date(dateStr).toLocaleDateString('fr-FR', { month: 'short' })}`;
+    const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    const localDate = parts
+      ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+      : new Date(dateStr);
+    const computedLabel =
+      label ||
+      `${localDate.getDate()} ${localDate.toLocaleDateString('fr-FR', { month: 'short' })}`;
     this.selectedDate.set(dateStr);
     this.selectedDateLabel.set(computedLabel);
     this.currentPeriod.set('day');
     this.closeCalendarPopover();
     void this.loadData();
+  }
+
+  public formatLocalDateKey(date: Date): string {
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  /**
+   * Formate un timestamp ISO UTC dans le fuseau horaire local du navigateur
+   * (aucun fuseau codé en dur). Utilise `fallback` si l'ISO est absent.
+   */
+  public formatLocalDateTime(
+    isoValue: string | null | undefined,
+    fallback = '—'
+  ): string {
+    if (!isoValue) return fallback;
+    const d = new Date(isoValue);
+    if (Number.isNaN(d.getTime())) return fallback;
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  /**
+   * Retourne la date/heure réelle de la 1re ouverture par le commercial :
+   * la plus ancienne entre l'ouverture du mail (outlookReadAt) et l'ouverture plateforme (firstOpenedAt).
+   */
+  public getEffectiveOpenedAt(quote: QuoteTimingItem): string | null {
+    const candidates = [quote.outlookReadAt, quote.firstOpenedAt]
+      .filter((v): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v)))
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
+    return candidates[0] ?? null;
   }
 
   public selectPeriod(period: QuoteTimingPeriod): void {
@@ -432,6 +471,7 @@ export class CrmTimingComponent implements OnInit, OnDestroy {
       blocked: 'Blocage signalé',
       unblocked: 'Blocage levé',
       sent_to_client: 'Envoyée au client',
+      negotiation_started: 'Entrée en négociation',
       client_replied: 'Réponse client enregistrée',
     };
     return labels[eventType] || eventType;
